@@ -29,6 +29,7 @@ static NSDictionary* default_settings ()
 		kUserDefaultsDisableRMateServerKey:      @NO,
 		kUserDefaultsRMateServerListenKey:       kRMateServerListenLocalhost,
 		kUserDefaultsRMateServerPortKey:         @"52698",
+		kUserDefaultsClaudeIDEServerEnabledKey:  @YES,
 		kUserDefaultsLicenseOwnerKey:            NSFullUserName(),
 		kUserDefaultsLineNumbersKey:             @YES,
 		kUserDefaultsCrashReportsContactInfoKey: NSFullUserName() ?: @"Anonymous",
@@ -101,6 +102,12 @@ NSString* const kUserDefaultsRMateServerPortKey         = @"rmateServerPort";
 
 NSString* const kRMateServerListenLocalhost             = @"localhost";
 NSString* const kRMateServerListenRemote                = @"remote";
+
+// ==========
+// = Agents =
+// ==========
+
+NSString* const kUserDefaultsClaudeIDEServerEnabledKey  = @"claudeIDEServerEnabled";
 
 // ================
 // = Registration =

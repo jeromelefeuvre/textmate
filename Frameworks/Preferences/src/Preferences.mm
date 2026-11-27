@@ -5,6 +5,7 @@
 #import "VariablesPreferences.h"
 #import "SoftwareUpdatePreferences.h"
 #import "TerminalPreferences.h"
+#import "AgentsPreferences.h"
 #import "Keys.h"
 #import <OakAppKit/OakTransitionViewController.h>
 #import <OakAppKit/OakScaledContainerView.h>
@@ -156,7 +157,8 @@ static NSString* const kMASPreferencesSelectedViewKey = @"MASPreferences Selecte
 			[[BundlesPreferences alloc] init],
 			[[VariablesPreferences alloc] init],
 			[[SoftwareUpdatePreferences alloc] init],
-			[[TerminalPreferences alloc] init]
+			[[TerminalPreferences alloc] init],
+			[[AgentsPreferences alloc] init]
 		];
 
 		for(NSViewController* viewController in viewControllers)

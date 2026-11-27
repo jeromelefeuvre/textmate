@@ -1,6 +1,12 @@
 #import <bundles/item.h>
 
 @class OakDocument;
+@class OakTextView;
+
+// Posted with the controller as object when it is registered (window created)
+// and right before it is unregistered (window closed).
+extern NSNotificationName const DocumentWindowControllerDidOpenNotification;
+extern NSNotificationName const DocumentWindowControllerWillCloseNotification;
 
 @interface DocumentWindowController : NSResponder
 @property (nonatomic) NSWindow*                                  window;
@@ -12,6 +18,7 @@
 
 @property (nonatomic, readonly) NSArray<OakDocument*>*           documents;
 @property (nonatomic, readonly) OakDocument*                     selectedDocument;
+@property (nonatomic, readonly) OakTextView*                     textView;
 @property (nonatomic) NSUInteger                                 selectedTabIndex;
 
 @property (nonatomic) BOOL                                       fileBrowserVisible;
@@ -89,4 +96,7 @@
 
 // Used by AppController
 + (instancetype)controllerForDocument:(OakDocument*)aDocument;
+
+// Open project windows, frontmost first (minimized windows last)
++ (NSArray<DocumentWindowController*>*)sortedControllers;
 @end
