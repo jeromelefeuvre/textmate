@@ -108,6 +108,7 @@ NSString* const kRMateServerListenRemote                = @"remote";
 // ==========
 
 NSString* const kUserDefaultsClaudeIDEServerEnabledKey  = @"claudeIDEServerEnabled";
+NSString* const kUserDefaultsAgentCommandKey            = @"agentCommand";
 
 // ================
 // = Registration =

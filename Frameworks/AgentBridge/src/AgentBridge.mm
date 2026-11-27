@@ -1,6 +1,7 @@
 #import "AgentBridge.h"
 #import "AgentEditorContext.h"
 #import "ClaudeIDEServer.h"
+#import "AgentChatWindowController.h"
 #import <DocumentWindow/DocumentWindowController.h>
 #import <Preferences/Keys.h>
 
@@ -9,12 +10,13 @@ static void* kKVOContext = &kKVOContext;
 @interface AgentBridgeWindow : NSObject
 @property (nonatomic) AgentEditorContext* context;
 @property (nonatomic) ClaudeIDEServer* claudeServer;
+@property (nonatomic) AgentChatWindowController* chat;
 @end
 
 @implementation AgentBridgeWindow
 @end
 
-@interface AgentBridge ()
+@interface AgentBridge () <NSMenuItemValidation>
 {
 	NSMapTable<DocumentWindowController*, AgentBridgeWindow*>* _windows;
 }
@@ -60,6 +62,75 @@ static void* kKVOContext = &kKVOContext;
 
 	for(DocumentWindowController* controller in DocumentWindowController.sortedControllers)
 		[self attachToWindowController:controller];
+
+	[self installMenuItem];
+}
+
+// ==============
+// = Agent chat =
+// ==============
+
+- (void)installMenuItem
+{
+	NSMenu* windowMenu = NSApp.windowsMenu ?: [NSApp.mainMenu itemWithTitle:@"Window"].submenu;
+	if(!windowMenu || [windowMenu itemWithTitle:@"Agent Chat"])
+		return;
+
+	NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:@"Agent Chat" action:@selector(showAgentChat:) keyEquivalent:@""];
+	item.target = self;
+
+	// After the first group of window commands, before the window list.
+	NSInteger index = 0;
+	while(index < windowMenu.numberOfItems && !windowMenu.itemArray[index].isSeparatorItem)
+		++index;
+	[windowMenu insertItem:[NSMenuItem separatorItem] atIndex:index];
+	[windowMenu insertItem:item atIndex:index+1];
+}
+
+- (DocumentWindowController*)frontmostWindowController
+{
+	for(NSWindow* window in NSApp.orderedWindows)
+	{
+		if([window.delegate isKindOfClass:[DocumentWindowController class]])
+			return (DocumentWindowController*)window.delegate;
+		for(AgentBridgeWindow* candidate in _windows.objectEnumerator)
+		{
+			if(candidate.chat.window == window)
+				return candidate.context.windowController;
+		}
+	}
+	return nil;
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem*)item
+{
+	if(item.action == @selector(showAgentChat:))
+		return [self frontmostWindowController] != nil;
+	return YES;
+}
+
+- (void)showAgentChat:(id)sender
+{
+	AgentBridgeWindow* window = [_windows objectForKey:[self frontmostWindowController]];
+	if(!window)
+		return;
+
+	NSString* command = [[NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsAgentCommandKey] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+	if(!command.length)
+	{
+		NSAlert* alert = [NSAlert new];
+		alert.messageText     = @"No agent configured";
+		alert.informativeText = @"Set the command that starts an ACP agent in Settings → Agents.";
+		[alert addButtonWithTitle:@"Open Settings"];
+		[alert addButtonWithTitle:@"Cancel"];
+		if([alert runModal] == NSAlertFirstButtonReturn)
+			[NSApp sendAction:NSSelectorFromString(@"showPreferences:") to:nil from:self];
+		return;
+	}
+
+	if(!window.chat)
+		window.chat = [[AgentChatWindowController alloc] initWithCommand:command context:window.context];
+	[window.chat showWindow:self];
 }
 
 - (void)observeValueForKeyPath:(NSString*)keyPath ofObject:(id)object change:(NSDictionary*)change context:(void*)context
@@ -80,6 +151,7 @@ static void* kKVOContext = &kKVOContext;
 	DocumentWindowController* controller = aNotification.object;
 	if(AgentBridgeWindow* window = [_windows objectForKey:controller])
 	{
+		[window.chat shutdown];
 		[window.claudeServer stop];
 		[window.context invalidate];
 		[_windows removeObjectForKey:controller];
@@ -90,6 +162,7 @@ static void* kKVOContext = &kKVOContext;
 {
 	for(AgentBridgeWindow* window in _windows.objectEnumerator.allObjects)
 	{
+		[window.chat shutdown];
 		[window.claudeServer stop];
 		[window.context invalidate];
 	}

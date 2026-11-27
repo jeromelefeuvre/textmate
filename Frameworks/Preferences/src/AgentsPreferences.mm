@@ -10,6 +10,7 @@
 	{
 		self.defaultsProperties = @{
 			@"claudeIDEServerEnabled": kUserDefaultsClaudeIDEServerEnabledKey,
+			@"agentCommand":           kUserDefaultsAgentCommandKey,
 		};
 	}
 	return self;
@@ -23,12 +24,25 @@
 	claudeHelp.textColor = NSColor.secondaryLabelColor;
 	[claudeHelp.widthAnchor constraintEqualToConstant:380].active = YES;
 
+	NSTextField* commandField = [NSTextField textFieldWithString:@""];
+	commandField.placeholderString = @"Command that starts an ACP agent";
+	commandField.font = [NSFont monospacedSystemFontOfSize:NSFont.smallSystemFontSize weight:NSFontWeightRegular];
+	[commandField.widthAnchor constraintEqualToConstant:380].active = YES;
+	NSTextField* commandHelp = [NSTextField wrappingLabelWithString:@"Any agent speaking the Agent Client Protocol over stdio (Gemini CLI, Codex, Claude Code through an ACP adapter, …). It runs in the project folder through your login shell. Open it with Window → Agent Chat."];
+	commandHelp.font      = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+	commandHelp.textColor = NSColor.secondaryLabelColor;
+	[commandHelp.widthAnchor constraintEqualToConstant:380].active = YES;
+
 	NSGridView* gridView = [NSGridView gridViewWithViews:@[
-		@[ OakCreateLabel(@"Claude Code:"), claudeCheckBox ],
-		@[ NSGridCell.emptyContentView,     claudeHelp     ],
+		@[ OakCreateLabel(@"Claude Code:"),    claudeCheckBox ],
+		@[ NSGridCell.emptyContentView,        claudeHelp     ],
+		@[ ],
+		@[ OakCreateLabel(@"ACP agent:"),      commandField   ],
+		@[ NSGridCell.emptyContentView,        commandHelp    ],
 	]];
 
-	self.view = OakSetupGridViewWithSeparators(gridView);
+	self.view = OakSetupGridViewWithSeparators(gridView, { 2 });
+	[commandField bind:NSValueBinding toObject:self withKeyPath:@"agentCommand" options:@{ NSContinuouslyUpdatesValueBindingOption: @YES }];
 
 	[claudeCheckBox bind:NSValueBinding toObject:self withKeyPath:@"claudeIDEServerEnabled" options:nil];
 }
