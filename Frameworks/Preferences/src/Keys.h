@@ -60,6 +60,12 @@ extern NSString* const kUserDefaultsRMateServerPortKey;
 extern NSString* const kRMateServerListenLocalhost;
 extern NSString* const kRMateServerListenRemote;
 
+// ==========
+// = Agents =
+// ==========
+
+extern NSString* const kUserDefaultsClaudeIDEServerEnabledKey;
+
 // ================
 // = Registration =
 // ================

@@ -39,6 +39,9 @@
 #import <kvdb/kvdb.h>
 #import <crash/info.h>
 
+NSNotificationName const DocumentWindowControllerDidOpenNotification  = @"DocumentWindowControllerDidOpenNotification";
+NSNotificationName const DocumentWindowControllerWillCloseNotification = @"DocumentWindowControllerWillCloseNotification";
+
 static NSString* const kUserDefaultsAlwaysFindInDocument = @"alwaysFindInDocument";
 static NSString* const kUserDefaultsDisableFolderStateRestore = @"disableFolderStateRestore";
 static NSString* const kUserDefaultsHideStatusBarKey = @"hideStatusBar";
@@ -1706,11 +1709,22 @@ static NSArray* const kObservedKeyPaths = @[ @"arrayController.arrangedObjects.p
 		return;
 
 	NSUUID* oldIdentifier = _identifier;
+	if(!newIdentifier && oldIdentifier)
+		[NSNotificationCenter.defaultCenter postNotificationName:DocumentWindowControllerWillCloseNotification object:self];
+
 	if(_identifier = newIdentifier)
 		[AllControllers() setObject:self forKey:newIdentifier];
 
+	if(newIdentifier && !oldIdentifier)
+		[NSNotificationCenter.defaultCenter postNotificationName:DocumentWindowControllerDidOpenNotification object:self];
+
 	if(oldIdentifier)
 		[AllControllers() removeObjectForKey:oldIdentifier]; // This may release our object
+}
+
++ (NSArray<DocumentWindowController*>*)sortedControllers
+{
+	return SortedControllers();
 }
 
 // ===========================

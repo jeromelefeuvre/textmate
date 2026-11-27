@@ -5,6 +5,7 @@
 #import "FirstLaunchBundleInstaller.h"
 #import "TMPlugInController.h"
 #import "RMateServer.h"
+#import <AgentBridge/AgentBridge.h>
 #import <BundleEditor/BundleEditor.h>
 #import <BundlesManager/BundlesManager.h>
 #import <DocumentWindow/DocumentWindowController.h>
@@ -618,6 +619,7 @@ static void RefreshDockIconIfUpdated ()
 	RefreshDockIconIfUpdated();
 
 	[OakCommitWindowServer sharedInstance]; // Setup server
+	[AgentBridge start];                     // Claude Code `/ide` and other agents
 
 	self.didFinishLaunching = YES;
 
