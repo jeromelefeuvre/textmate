@@ -6,6 +6,7 @@
 #import "AcpClient.h"
 #import <Preferences/Keys.h>
 #import <Preferences/AgentKeychain.h>
+#import <Preferences/AgentInstallations.h>
 
 static NSString* const kUserDefaultsAgentPaneAgentKey = @"agentPaneAgent";
 
@@ -38,11 +39,12 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 
 + (NSArray<AgentPaneAgent*>*)terminalAgents
 {
-	static NSArray* agents = @[
-		[self agentWithIdentifier:@"claude" title:@"Claude Code" command:@"claude"],
-		[self agentWithIdentifier:@"gemini" title:@"Gemini CLI"  command:@"gemini"],
-		[self agentWithIdentifier:@"codex"  title:@"Codex"       command:@"codex"],
-	];
+	static NSArray* agents = ^{
+		NSMutableArray* result = [NSMutableArray array];
+		for(AgentInstallation* installation in AgentInstallations.agents)
+			[result addObject:[self agentWithIdentifier:installation.identifier title:installation.title command:installation.command]];
+		return result;
+	}();
 	return agents;
 }
 
@@ -64,59 +66,18 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 }
 @end
 
-// Which agent commands the user's login shell can find, looked up once.
-static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
+// The installed command-line agents, from the shared check (Settings can
+// install agents and check again).
+static NSSet<NSString*>* InstalledCommands ()
 {
-	static NSSet* found;
-	static NSMutableArray* waiting;
-	if(found)
-		return completion(found);
-	if(waiting)
-		return (void)[waiting addObject:completion];
-	waiting = [NSMutableArray arrayWithObject:completion];
-
-	NSMutableArray* names = [NSMutableArray array];
-	for(AgentPaneAgent* agent in AgentPaneAgent.terminalAgents)
-		[names addObject:agent.command];
-
-	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-		NSString* shell = NSProcessInfo.processInfo.environment[@"SHELL"] ?: @"/bin/zsh";
-		NSTask* task = [NSTask new];
-		task.executableURL  = [NSURL fileURLWithPath:shell];
-		task.arguments      = @[ @"-l", @"-c", [NSString stringWithFormat:@"for c in %@; do command -v \"$c\" >/dev/null 2>&1 && echo \"$c\"; done", [names componentsJoinedByString:@" "]] ];
-		task.standardOutput = [NSPipe pipe];
-		task.standardError  = NSFileHandle.fileHandleWithNullDevice;
-		task.standardInput  = NSFileHandle.fileHandleWithNullDevice;
-
-		NSMutableSet* result = [NSMutableSet set];
-		if([task launchAndReturnError:nil])
-		{
-			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-				if(task.isRunning)
-					[task terminate];
-			});
-			NSData* data = [[task.standardOutput fileHandleForReading] readDataToEndOfFile];
-			[task waitUntilExit];
-			for(NSString* line in [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet])
-			{
-				if(line.length)
-					[result addObject:line];
-			}
-		}
-
-		dispatch_async(dispatch_get_main_queue(), ^{
-			found = result;
-			NSArray* blocks = waiting;
-			waiting = nil;
-			for(void(^block)(NSSet*) in blocks)
-				block(found);
-		});
-	});
+	NSMutableSet* commands = [NSMutableSet set];
+	for(AgentInstallation* installation in AgentInstallations.agents)
+	{
+		if(installation.isInstalled)
+			[commands addObject:installation.command];
+	}
+	return commands;
 }
-
-// ========
-// = Pane =
-// ========
 
 // =========
 // = Tabs  =
@@ -292,12 +253,26 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 	self.view = stack;
 	[self rebuildMenu];
 
-	FindInstalledAgents(^(NSSet<NSString*>* installed){
-		_installed = installed;
+	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(installationsDidChange:) name:AgentInstallationsDidChangeNotification object:nil];
+	[AgentInstallations checkWithCompletion:^{
+		_installed = InstalledCommands();
 		if(!_tabs.count)
 			[self restoreTabs];
 		[self rebuildMenu];
-	});
+	}];
+}
+
+- (void)installationsDidChange:(NSNotification*)aNotification
+{
+	if(!_installed)
+		return; // the first check completes through checkWithCompletion:
+	_installed = InstalledCommands();
+	[self rebuildMenu];
+}
+
+- (void)dealloc
+{
+	[NSNotificationCenter.defaultCenter removeObserver:self];
 }
 
 - (NSArray<AgentPaneAgent*>*)allAgents
@@ -690,7 +665,7 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 
 - (NSView*)placeholderView
 {
-	return [self messageViewWithText:@"No agent found. Install Claude Code (claude), Gemini CLI (gemini) or Codex (codex) and sign in once from a terminal, or open a tab with + and pick Claude (API key)." buttonTitle:nil action:NULL];
+	return [self messageViewWithText:@"No command-line agent found. Install Claude Code, Gemini CLI or Codex from Settings → Agents, or open a tab with + and pick Claude (API key)." buttonTitle:@"Open Settings" action:@selector(openSettings:)];
 }
 
 - (NSView*)missingKeyView

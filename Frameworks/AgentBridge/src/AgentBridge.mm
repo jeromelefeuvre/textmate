@@ -1,6 +1,7 @@
 #import "AgentBridge.h"
 #import "AgentEditorContext.h"
 #import "ClaudeIDEServer.h"
+#import "GeminiIDEServer.h"
 #import "AgentPaneController.h"
 #import <DocumentWindow/DocumentWindowController.h>
 #import <Preferences/Keys.h>
@@ -10,6 +11,7 @@ static void* kKVOContext = &kKVOContext;
 @interface AgentBridgeWindow : NSObject
 @property (nonatomic) AgentEditorContext* context;
 @property (nonatomic) ClaudeIDEServer* claudeServer;
+@property (nonatomic) GeminiIDEServer* geminiServer;
 @property (nonatomic) AgentPaneController* pane;
 @property (nonatomic) BOOL restoredPane; // the remembered pane state was applied
 @end
@@ -54,12 +56,14 @@ static void* kKVOContext = &kKVOContext;
 
 	if(NSString* lockDirectory = [AgentBridge claudeLockDirectory])
 		[ClaudeIDEServer removeStaleLockFilesInDirectory:lockDirectory];
+	[GeminiIDEServer removeStaleDiscoveryFiles];
 
 	NSNotificationCenter* nc = NSNotificationCenter.defaultCenter;
 	[nc addObserver:self selector:@selector(windowControllerDidOpen:) name:DocumentWindowControllerDidOpenNotification object:nil];
 	[nc addObserver:self selector:@selector(windowControllerWillClose:) name:DocumentWindowControllerWillCloseNotification object:nil];
 	[nc addObserver:self selector:@selector(applicationWillTerminate:) name:NSApplicationWillTerminateNotification object:NSApp];
 	[NSUserDefaults.standardUserDefaults addObserver:self forKeyPath:kUserDefaultsClaudeIDEServerEnabledKey options:0 context:kKVOContext];
+	[NSUserDefaults.standardUserDefaults addObserver:self forKeyPath:kUserDefaultsGeminiIDEServerEnabledKey options:0 context:kKVOContext];
 
 	for(DocumentWindowController* controller in DocumentWindowController.sortedControllers)
 		[self attachToWindowController:controller];
@@ -153,6 +157,8 @@ static void* kKVOContext = &kKVOContext;
 			uint16_t port = weakWindow.claudeServer.port;
 			if([agentIdentifier isEqualToString:@"claude"] && port)
 				return @{ @"CLAUDE_CODE_SSE_PORT": [NSString stringWithFormat:@"%u", port] };
+			if([agentIdentifier isEqualToString:@"gemini"])
+				return weakWindow.geminiServer.environment ?: @{ };
 			return @{ };
 		};
 		__weak AgentBridge* weakSelf = self;
@@ -259,6 +265,7 @@ static NSUInteger const kRememberedProjects = 100;
 	{
 		[window.pane shutdown];
 		[window.claudeServer stop];
+		[window.geminiServer stop];
 		[window.context invalidate];
 		[_windows removeObjectForKey:controller];
 	}
@@ -270,6 +277,7 @@ static NSUInteger const kRememberedProjects = 100;
 	{
 		[window.pane shutdown];
 		[window.claudeServer stop];
+		[window.geminiServer stop];
 		[window.context invalidate];
 	}
 	[_windows removeAllObjects];
@@ -307,6 +315,18 @@ static NSUInteger const kRememberedProjects = 100;
 	{
 		[window.claudeServer stop];
 		window.claudeServer = nil;
+	}
+
+	BOOL geminiEnabled = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsGeminiIDEServerEnabledKey];
+	if(geminiEnabled && !window.geminiServer)
+	{
+		window.geminiServer = [[GeminiIDEServer alloc] initWithContext:window.context];
+		[window.geminiServer start];
+	}
+	else if(!geminiEnabled && window.geminiServer)
+	{
+		[window.geminiServer stop];
+		window.geminiServer = nil;
 	}
 }
 @end
