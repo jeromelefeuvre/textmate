@@ -66,11 +66,8 @@ extern NSString* const kRMateServerListenRemote;
 
 extern NSString* const kUserDefaultsClaudeIDEServerEnabledKey;
 extern NSString* const kUserDefaultsAgentCommandKey; // ACP agent, run through a login shell
-extern NSString* const kUserDefaultsAgentChatBackendKey; // kAgentChatBackendAnthropic (default), kAgentChatBackendACP
 extern NSString* const kUserDefaultsAnthropicModelKey;
 
-extern NSString* const kAgentChatBackendAnthropic;
-extern NSString* const kAgentChatBackendACP;
 
 // ================
 // = Registration =

@@ -1,13 +1,14 @@
-#import "AgentChatWindowController.h"
+#import "AgentChatViewController.h"
 #import "AgentEditorContext.h"
 #import "AgentSession.h"
 
-@interface AgentChatWindowController () <AgentSessionDelegate, NSWindowDelegate, NSTextFieldDelegate>
+@interface AgentChatViewController () <AgentSessionDelegate, NSTextFieldDelegate>
 {
 	id <AgentSession> _client;
 	AgentEditorContext* _context;
 	BOOL _lastWasThought;
 	BOOL _atLineStart;
+	NSAlert* _permissionAlert;
 }
 @property (nonatomic) NSTextView* transcript;
 @property (nonatomic) NSTextField* input;
@@ -16,26 +17,23 @@
 @property (nonatomic) NSTextField* status;
 @end
 
-@implementation AgentChatWindowController
+@implementation AgentChatViewController
 - (instancetype)initWithSession:(id <AgentSession>)session context:(AgentEditorContext*)context
 {
-	NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 520, 640) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
-	if(self = [super initWithWindow:window])
+	if(self = [super initWithNibName:nil bundle:nil])
 	{
 		_context     = context;
 		_atLineStart = YES;
 		_client      = session;
 		_client.delegate = self;
-
-		window.title              = [NSString stringWithFormat:@"%@ — %@", session.agentName, context.workspaceFolders.firstObject.lastPathComponent ?: @"TextMate"];
-		window.releasedWhenClosed = NO;
-		window.delegate           = self;
-		window.contentMinSize     = NSMakeSize(360, 300);
-		[self buildContent];
-		[self placeNextToProjectWindow];
-		[self updateStatus];
 	}
 	return self;
+}
+
+- (void)loadView
+{
+	[self buildContent];
+	[self updateStatus];
 }
 
 - (void)buildContent
@@ -77,34 +75,20 @@
 		[view.widthAnchor constraintEqualToAnchor:content.widthAnchor].active = YES;
 	[scrollView setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationVertical];
 
-	self.window.contentView = content;
-	self.window.initialFirstResponder = self.input;
+	self.view = content;
 }
 
-- (void)placeNextToProjectWindow
+- (BOOL)isBusy
 {
-	NSWindow* parent = _context.window;
-	NSRect frame = self.window.frame;
-	if(!parent)
-		return [self.window center];
+	return _client.state == AgentSessionStatePrompting || _client.state == AgentSessionStateStarting;
+}
 
-	NSRect screen = (parent.screen ?: NSScreen.mainScreen).visibleFrame;
-	frame.size.height = MIN(NSHeight(parent.frame), NSHeight(screen));
-	frame.origin.y    = NSMinY(parent.frame);
-	frame.origin.x    = NSMaxX(parent.frame) + 8;
-	if(NSMaxX(frame) > NSMaxX(screen))
-		frame.origin.x = MAX(NSMinX(screen), NSMinX(parent.frame) - NSWidth(frame) - 8);
-	[self.window setFrame:frame display:NO];
+- (void)focusInput
+{
+	[self.view.window makeFirstResponder:self.input];
 }
 
 - (void)shutdown
-{
-	[_client stop];
-	self.window.delegate = nil;
-	[self.window close];
-}
-
-- (void)windowWillClose:(NSNotification*)aNotification
 {
 	[_client stop];
 }
@@ -178,8 +162,10 @@
 		case AgentSessionStateReady:     self.status.stringValue = [NSString stringWithFormat:@"%@ ready", _client.agentName]; break;
 		case AgentSessionStatePrompting: self.status.stringValue = [NSString stringWithFormat:@"%@ is working…", _client.agentName]; break;
 	}
-	if(self.input.enabled && self.window.isKeyWindow)
-		[self.window makeFirstResponder:self.input];
+	NSResponder* responder = self.view.window.firstResponder;
+	BOOL focusInPane = [responder isKindOfClass:[NSView class]] && [(NSView*)responder isDescendantOf:self.view];
+	if(self.input.enabled && focusInPane && responder != self.input.currentEditor)
+		[self.view.window makeFirstResponder:self.input];
 }
 
 // ======================
@@ -190,8 +176,8 @@
 {
 	// A permission sheet left over from a turn that ended or was cancelled
 	// has already been answered with "cancelled".
-	if(state != AgentSessionStatePrompting && self.window.attachedSheet)
-		[self.window endSheet:self.window.attachedSheet returnCode:NSModalResponseCancel];
+	if(state != AgentSessionStatePrompting && _permissionAlert)
+		[self.view.window endSheet:_permissionAlert.window returnCode:NSModalResponseCancel];
 	[self updateStatus];
 }
 
@@ -255,8 +241,10 @@
 	NSButton* cancel = [alert addButtonWithTitle:@"Cancel"];
 	cancel.keyEquivalent = @"\e";
 
-	[self showWindow:self];
-	[alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response){
+	_permissionAlert = alert;
+	[alert beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse response){
+		if(_permissionAlert == alert)
+			_permissionAlert = nil;
 		NSInteger index = response - NSAlertFirstButtonReturn;
 		completion(index >= 0 && index < (NSInteger)sorted.count ? sorted[index][@"optionId"] : nil);
 	}];

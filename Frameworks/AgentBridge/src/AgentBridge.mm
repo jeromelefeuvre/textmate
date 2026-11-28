@@ -1,21 +1,15 @@
 #import "AgentBridge.h"
 #import "AgentEditorContext.h"
 #import "ClaudeIDEServer.h"
-#import "AgentChatWindowController.h"
-#import "AcpClient.h"
-#import "AnthropicAgent.h"
 #import "AgentPaneController.h"
 #import <DocumentWindow/DocumentWindowController.h>
 #import <Preferences/Keys.h>
-#import <Preferences/AgentKeychain.h>
 
 static void* kKVOContext = &kKVOContext;
 
 @interface AgentBridgeWindow : NSObject
 @property (nonatomic) AgentEditorContext* context;
 @property (nonatomic) ClaudeIDEServer* claudeServer;
-@property (nonatomic) AgentChatWindowController* chat;
-@property (nonatomic) NSString* chatBackend; // the setting the chat was created with
 @property (nonatomic) AgentPaneController* pane;
 @end
 
@@ -72,18 +66,16 @@ static void* kKVOContext = &kKVOContext;
 	[self installMenuItem];
 }
 
-// ==============
-// = Agent chat =
-// ==============
+// ========
+// = Menu =
+// ========
 
 - (void)installMenuItem
 {
 	NSMenu* windowMenu = NSApp.windowsMenu ?: [NSApp.mainMenu itemWithTitle:@"Window"].submenu;
-	if(!windowMenu || [windowMenu itemWithTitle:@"Agent Chat"])
+	if(!windowMenu || [windowMenu indexOfItemWithTarget:self andAction:@selector(toggleAgentPane:)] != -1)
 		return;
 
-	NSMenuItem* chatItem = [[NSMenuItem alloc] initWithTitle:@"Agent Chat" action:@selector(showAgentChat:) keyEquivalent:@""];
-	chatItem.target = self;
 	NSMenuItem* paneItem = [[NSMenuItem alloc] initWithTitle:@"Show Agent Pane" action:@selector(toggleAgentPane:) keyEquivalent:@"a"];
 	paneItem.keyEquivalentModifierMask = NSEventModifierFlagCommand|NSEventModifierFlagControl;
 	paneItem.target = self;
@@ -94,7 +86,6 @@ static void* kKVOContext = &kKVOContext;
 		++index;
 	[windowMenu insertItem:[NSMenuItem separatorItem] atIndex:index];
 	[windowMenu insertItem:paneItem atIndex:index+1];
-	[windowMenu insertItem:chatItem atIndex:index+2];
 }
 
 - (DocumentWindowController*)frontmostWindowController
@@ -103,19 +94,12 @@ static void* kKVOContext = &kKVOContext;
 	{
 		if([window.delegate isKindOfClass:[DocumentWindowController class]])
 			return (DocumentWindowController*)window.delegate;
-		for(AgentBridgeWindow* candidate in _windows.objectEnumerator)
-		{
-			if(candidate.chat.window == window)
-				return candidate.context.windowController;
-		}
 	}
 	return nil;
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem*)item
 {
-	if(item.action == @selector(showAgentChat:))
-		return [self frontmostWindowController] != nil;
 	if(item.action == @selector(toggleAgentPane:))
 	{
 		AgentBridgeWindow* window = [_windows objectForKey:[self frontmostWindowController]];
@@ -124,42 +108,6 @@ static void* kKVOContext = &kKVOContext;
 		return window != nil;
 	}
 	return YES;
-}
-
-- (void)showAgentChat:(id)sender
-{
-	AgentBridgeWindow* window = [_windows objectForKey:[self frontmostWindowController]];
-	if(!window)
-		return;
-
-	NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
-	NSString* backend = [[defaults stringForKey:kUserDefaultsAgentChatBackendKey] isEqualToString:kAgentChatBackendACP] ? kAgentChatBackendACP : kAgentChatBackendAnthropic;
-	if(window.chat && ![window.chatBackend isEqualToString:backend])
-	{
-		[window.chat shutdown];
-		window.chat = nil;
-	}
-
-	if(!window.chat)
-	{
-		id <AgentSession> session;
-		if([backend isEqualToString:kAgentChatBackendACP])
-		{
-			NSString* command = [[defaults stringForKey:kUserDefaultsAgentCommandKey] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-			if(!command.length)
-				return [self showSettingsAlert:@"No agent configured" informativeText:@"Set the command that starts an ACP agent in Settings → Agents."];
-			session = [[AcpClient alloc] initWithCommand:command context:window.context];
-		}
-		else
-		{
-			if(!AgentKeychainAnthropicAPIKey() && !NSProcessInfo.processInfo.environment[@"ANTHROPIC_API_KEY"].length)
-				return [self showSettingsAlert:@"No Anthropic API key" informativeText:@"Add your Anthropic API key in Settings → Agents. It is stored in your keychain."];
-			session = [[AnthropicAgent alloc] initWithContext:window.context];
-		}
-		window.chat        = [[AgentChatWindowController alloc] initWithSession:session context:window.context];
-		window.chatBackend = backend;
-	}
-	[window.chat showWindow:self];
 }
 
 // ==============
@@ -198,17 +146,6 @@ static void* kKVOContext = &kKVOContext;
 	[window.pane focusAgent];
 }
 
-- (void)showSettingsAlert:(NSString*)messageText informativeText:(NSString*)informativeText
-{
-	NSAlert* alert = [NSAlert new];
-	alert.messageText     = messageText;
-	alert.informativeText = informativeText;
-	[alert addButtonWithTitle:@"Open Settings"];
-	[alert addButtonWithTitle:@"Cancel"];
-	if([alert runModal] == NSAlertFirstButtonReturn)
-		[NSApp sendAction:NSSelectorFromString(@"showPreferences:") to:nil from:self];
-}
-
 - (void)observeValueForKeyPath:(NSString*)keyPath ofObject:(id)object change:(NSDictionary*)change context:(void*)context
 {
 	if(context != kKVOContext)
@@ -227,7 +164,6 @@ static void* kKVOContext = &kKVOContext;
 	DocumentWindowController* controller = aNotification.object;
 	if(AgentBridgeWindow* window = [_windows objectForKey:controller])
 	{
-		[window.chat shutdown];
 		[window.pane shutdown];
 		[window.claudeServer stop];
 		[window.context invalidate];
@@ -239,7 +175,6 @@ static void* kKVOContext = &kKVOContext;
 {
 	for(AgentBridgeWindow* window in _windows.objectEnumerator.allObjects)
 	{
-		[window.chat shutdown];
 		[window.pane shutdown];
 		[window.claudeServer stop];
 		[window.context invalidate];

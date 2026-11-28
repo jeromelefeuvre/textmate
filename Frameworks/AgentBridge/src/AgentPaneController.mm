@@ -1,6 +1,11 @@
 #import "AgentPaneController.h"
 #import "AgentEditorContext.h"
 #import "AgentTerminalView.h"
+#import "AgentChatViewController.h"
+#import "AnthropicAgent.h"
+#import "AcpClient.h"
+#import <Preferences/Keys.h>
+#import <Preferences/AgentKeychain.h>
 
 static NSString* const kUserDefaultsAgentPaneAgentKey = @"agentPaneAgent";
 
@@ -8,7 +13,14 @@ static NSString* const kUserDefaultsAgentPaneAgentKey = @"agentPaneAgent";
 // = Agents =
 // ==========
 
+typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
+	AgentPaneAgentKindTerminal,  // a CLI agent in the embedded terminal
+	AgentPaneAgentKindAnthropic, // the chat view over AnthropicAgent
+	AgentPaneAgentKindACP,       // the chat view over AcpClient
+};
+
 @interface AgentPaneAgent : NSObject
+@property (nonatomic) AgentPaneAgentKind kind;
 @property (nonatomic) NSString* identifier;
 @property (nonatomic) NSString* title;
 @property (nonatomic) NSString* command;
@@ -32,6 +44,23 @@ static NSString* const kUserDefaultsAgentPaneAgentKey = @"agentPaneAgent";
 		[self agentWithIdentifier:@"codex"  title:@"Codex"       command:@"codex"],
 	];
 	return agents;
+}
+
++ (instancetype)anthropicAgent
+{
+	static AgentPaneAgent* agent = [self agentWithIdentifier:@"anthropic-api" title:@"Claude (API key)" command:nil];
+	agent.kind = AgentPaneAgentKindAnthropic;
+	return agent;
+}
+
+// The ACP command comes from Settings, so its entry is rebuilt each time.
++ (instancetype)acpAgent
+{
+	static AgentPaneAgent* agent = [self agentWithIdentifier:@"acp" title:@"ACP agent" command:nil];
+	agent.kind    = AgentPaneAgentKindACP;
+	agent.command = [[NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsAgentCommandKey] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+	agent.title   = agent.command.length ? [NSString stringWithFormat:@"ACP: %@", [agent.command componentsSeparatedByString:@" "].firstObject.lastPathComponent] : @"ACP agent";
+	return agent;
 }
 @end
 
@@ -95,6 +124,7 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 	NSPopUpButton* _agentPopUp;
 	NSView* _body;
 	NSView* _agentView;
+	AgentChatViewController* _chat; // when _agentView is a chat
 	AgentPaneAgent* _agent;
 	NSSet<NSString*>* _installed;
 	BOOL _wantsFocus;
@@ -114,8 +144,6 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 	_agentPopUp = [NSPopUpButton new];
 	_agentPopUp.bordered    = NO;
 	_agentPopUp.font        = [NSFont systemFontOfSize:NSFont.systemFontSize weight:NSFontWeightMedium];
-	_agentPopUp.target      = self;
-	_agentPopUp.action      = @selector(takeAgentFrom:);
 	_agentPopUp.autoenablesItems = NO;
 	_agentPopUp.toolTip     = @"Agent";
 
@@ -151,41 +179,86 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 	});
 }
 
+- (NSArray<AgentPaneAgent*>*)allAgents
+{
+	return [AgentPaneAgent.terminalAgents arrayByAddingObjectsFromArray:@[ AgentPaneAgent.anthropicAgent, AgentPaneAgent.acpAgent ]];
+}
+
+- (BOOL)isAvailable:(AgentPaneAgent*)agent
+{
+	switch(agent.kind)
+	{
+		case AgentPaneAgentKindTerminal:  return [_installed containsObject:agent.command];
+		case AgentPaneAgentKindAnthropic: return YES; // asks for a key when there is none
+		case AgentPaneAgentKindACP:       return agent.command.length != 0;
+	}
+	return NO;
+}
+
 - (AgentPaneAgent*)initialAgent
 {
 	NSString* saved = [NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsAgentPaneAgentKey];
-	AgentPaneAgent* fallback = nil;
+	for(AgentPaneAgent* agent in [self allAgents])
+	{
+		if([agent.identifier isEqualToString:saved] && [self isAvailable:agent])
+			return agent;
+	}
 	for(AgentPaneAgent* agent in AgentPaneAgent.terminalAgents)
 	{
-		if([agent.identifier isEqualToString:saved] && [_installed containsObject:agent.command])
+		if([self isAvailable:agent])
 			return agent;
-		if(!fallback && [_installed containsObject:agent.command])
-			fallback = agent;
 	}
-	return fallback;
+	return nil;
 }
 
 - (void)rebuildMenu
 {
 	[_agentPopUp removeAllItems];
+	NSMenu* menu = _agentPopUp.menu;
+
+	[menu addItem:[NSMenuItem sectionHeaderWithTitle:@"Your account"]];
 	for(AgentPaneAgent* agent in AgentPaneAgent.terminalAgents)
 	{
-		BOOL installed = [_installed containsObject:agent.command];
-		[_agentPopUp addItemWithTitle:installed || !_installed ? agent.title : [NSString stringWithFormat:@"%@ (not installed)", agent.title]];
-		_agentPopUp.lastItem.representedObject = agent;
-		_agentPopUp.lastItem.enabled = installed;
+		BOOL available = [self isAvailable:agent];
+		NSMenuItem* item = [menu addItemWithTitle:available || !_installed ? agent.title : [NSString stringWithFormat:@"%@ (not installed)", agent.title] action:NULL keyEquivalent:@""];
+		item.representedObject = agent;
+		item.enabled = available;
 	}
-	if(_agent)
-		[_agentPopUp selectItemAtIndex:[_agentPopUp indexOfItemWithRepresentedObject:_agent]];
+
+	[menu addItem:[NSMenuItem sectionHeaderWithTitle:@"In TextMate"]];
+	AgentPaneAgent* anthropic = AgentPaneAgent.anthropicAgent;
+	NSMenuItem* anthropicItem = [menu addItemWithTitle:anthropic.title action:NULL keyEquivalent:@""];
+	anthropicItem.representedObject = anthropic;
+	anthropicItem.toolTip = @"Chat with Claude through the Anthropic API, billed to your API key";
+
+	AgentPaneAgent* acp = AgentPaneAgent.acpAgent;
+	NSMenuItem* acpItem = [menu addItemWithTitle:acp.command.length ? acp.title : @"ACP agent (set its command in Settings)" action:NULL keyEquivalent:@""];
+	acpItem.representedObject = acp;
+	acpItem.enabled = [self isAvailable:acp];
+	acpItem.toolTip = acp.command;
+
+	for(NSMenuItem* item in menu.itemArray)
+	{
+		if(item.representedObject)
+		{
+			item.target = self;
+			item.action = @selector(takeAgentFrom:);
+		}
+	}
+
+	NSInteger index = _agent ? [_agentPopUp indexOfItemWithRepresentedObject:_agent] : -1;
+	if(index != -1)
+		[_agentPopUp selectItemAtIndex:index];
 }
 
-- (void)takeAgentFrom:(NSPopUpButton*)sender
+- (void)takeAgentFrom:(NSMenuItem*)sender
 {
-	AgentPaneAgent* agent = sender.selectedItem.representedObject;
+	AgentPaneAgent* agent = sender.representedObject;
 	if(agent == _agent)
 		return;
 
-	if([_agentView isKindOfClass:[AgentTerminalView class]] && [(AgentTerminalView*)_agentView isRunning])
+	BOOL running = [_agentView isKindOfClass:[AgentTerminalView class]] ? [(AgentTerminalView*)_agentView isRunning] : _chat.isBusy;
+	if(running)
 	{
 		NSAlert* alert = [NSAlert new];
 		alert.messageText     = [NSString stringWithFormat:@"Stop %@ and start %@?", _agent.title, agent.title];
@@ -213,27 +286,70 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 		return [self showAgentView:[self placeholderView]];
 
 	[NSUserDefaults.standardUserDefaults setObject:agent.identifier forKey:kUserDefaultsAgentPaneAgentKey];
-	NSDictionary* environment = self.environmentProvider ? self.environmentProvider(agent.identifier) : @{ };
-	NSString* directory = _context.workspaceFolders.firstObject ?: NSHomeDirectory();
-	[self showAgentView:[[AgentTerminalView alloc] initWithCommand:agent.command directory:directory environment:environment ?: @{ }]];
+	if(agent.kind == AgentPaneAgentKindTerminal)
+	{
+		NSDictionary* environment = self.environmentProvider ? self.environmentProvider(agent.identifier) : @{ };
+		NSString* directory = _context.workspaceFolders.firstObject ?: NSHomeDirectory();
+		[self showAgentView:[[AgentTerminalView alloc] initWithCommand:agent.command directory:directory environment:environment ?: @{ }]];
+	}
+	else if(agent.kind == AgentPaneAgentKindAnthropic && !AgentKeychainAnthropicAPIKey() && !NSProcessInfo.processInfo.environment[@"ANTHROPIC_API_KEY"].length)
+	{
+		[self showAgentView:[self messageViewWithText:@"Add your Anthropic API key in Settings → Agents to chat with Claude here. Usage is billed to that key.\n\nTo use your Claude subscription instead, pick Claude Code above." buttonTitle:@"Open Settings" action:@selector(openSettings:)]];
+	}
+	else
+	{
+		id <AgentSession> session = agent.kind == AgentPaneAgentKindAnthropic ? [[AnthropicAgent alloc] initWithContext:_context] : [[AcpClient alloc] initWithCommand:agent.command context:_context];
+		_chat = [[AgentChatViewController alloc] initWithSession:session context:_context];
+		[self showAgentView:_chat.view];
+	}
 	if(_wantsFocus || self.view.window.firstResponder == self.view.window)
 		[self focusAgent];
 }
 
 - (NSView*)placeholderView
 {
-	NSTextField* label = [NSTextField wrappingLabelWithString:@"No agent found. Install Claude Code (claude), Gemini CLI (gemini) or Codex (codex), sign in once from a terminal, then reopen this pane."];
+	return [self messageViewWithText:@"No agent found. Install Claude Code (claude), Gemini CLI (gemini) or Codex (codex) and sign in once from a terminal, or pick Claude (API key) above." buttonTitle:nil action:NULL];
+}
+
+- (NSView*)messageViewWithText:(NSString*)text buttonTitle:(NSString*)buttonTitle action:(SEL)action
+{
+	NSTextField* label = [NSTextField wrappingLabelWithString:text];
 	label.alignment = NSTextAlignmentCenter;
 	label.textColor = NSColor.secondaryLabelColor;
+
+	NSMutableArray* views = [NSMutableArray arrayWithObject:label];
+	if(buttonTitle)
+		[views addObject:[NSButton buttonWithTitle:buttonTitle target:self action:action]];
+
+	NSStackView* stack = [NSStackView stackViewWithViews:views];
+	stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+	stack.spacing     = 12;
+	stack.translatesAutoresizingMaskIntoConstraints = NO;
+
 	NSView* view = [NSView new];
-	label.translatesAutoresizingMaskIntoConstraints = NO;
-	[view addSubview:label];
+	[view addSubview:stack];
 	[NSLayoutConstraint activateConstraints:@[
-		[label.centerYAnchor constraintEqualToAnchor:view.centerYAnchor],
-		[label.leadingAnchor constraintEqualToAnchor:view.leadingAnchor constant:24],
-		[label.trailingAnchor constraintEqualToAnchor:view.trailingAnchor constant:-24],
+		[stack.centerYAnchor constraintEqualToAnchor:view.centerYAnchor],
+		[stack.leadingAnchor constraintEqualToAnchor:view.leadingAnchor constant:24],
+		[stack.trailingAnchor constraintEqualToAnchor:view.trailingAnchor constant:-24],
+		[label.widthAnchor constraintEqualToAnchor:stack.widthAnchor],
 	]];
 	return view;
+}
+
+- (void)openSettings:(id)sender
+{
+	[NSApp sendAction:NSSelectorFromString(@"showPreferences:") to:nil from:self];
+}
+
+// The API key or ACP command may have changed in Settings meanwhile.
+- (void)viewDidAppear
+{
+	[super viewDidAppear];
+	if(_installed)
+		[self rebuildMenu];
+	if(_agent.kind == AgentPaneAgentKindAnthropic && !_chat)
+		[self startAgent:_agent];
 }
 
 - (void)showAgentView:(NSView*)view
@@ -254,6 +370,8 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 {
 	if([_agentView isKindOfClass:[AgentTerminalView class]])
 		[(AgentTerminalView*)_agentView terminate];
+	[_chat shutdown];
+	_chat = nil;
 }
 
 - (void)focusAgent
@@ -263,6 +381,11 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 	{
 		_wantsFocus = NO;
 		[(AgentTerminalView*)_agentView focus];
+	}
+	else if(_chat)
+	{
+		_wantsFocus = NO;
+		[_chat focusInput];
 	}
 }
 
