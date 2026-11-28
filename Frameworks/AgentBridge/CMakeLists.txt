@@ -6,6 +6,6 @@ target_sources(AgentBridge PRIVATE ${_src})
 textmate_framework(AgentBridge)
 target_link_libraries(AgentBridge PUBLIC
   DocumentWindow OakTextView Preferences document ns settings text xdiff
-  "-framework Cocoa" "-framework Network")
+  "-framework Cocoa" "-framework Network" "-framework WebKit")
 
 textmate_add_tests(AgentBridge)

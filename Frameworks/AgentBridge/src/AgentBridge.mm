@@ -1,6 +1,7 @@
 #import "AgentBridge.h"
 #import "AgentEditorContext.h"
 #import "ClaudeIDEServer.h"
+#import "AgentPaneController.h"
 #import <DocumentWindow/DocumentWindowController.h>
 #import <Preferences/Keys.h>
 
@@ -9,12 +10,14 @@ static void* kKVOContext = &kKVOContext;
 @interface AgentBridgeWindow : NSObject
 @property (nonatomic) AgentEditorContext* context;
 @property (nonatomic) ClaudeIDEServer* claudeServer;
+@property (nonatomic) AgentPaneController* pane;
+@property (nonatomic) BOOL restoredPane; // the remembered pane state was applied
 @end
 
 @implementation AgentBridgeWindow
 @end
 
-@interface AgentBridge ()
+@interface AgentBridge () <NSMenuItemValidation, AgentEditorContextObserver>
 {
 	NSMapTable<DocumentWindowController*, AgentBridgeWindow*>* _windows;
 }
@@ -60,6 +63,180 @@ static void* kKVOContext = &kKVOContext;
 
 	for(DocumentWindowController* controller in DocumentWindowController.sortedControllers)
 		[self attachToWindowController:controller];
+
+	[self installMenuItem];
+}
+
+// ========
+// = Menu =
+// ========
+
+- (void)installMenuItem
+{
+	NSMenu* windowMenu = NSApp.windowsMenu ?: [NSApp.mainMenu itemWithTitle:@"Window"].submenu;
+	if(!windowMenu || [windowMenu indexOfItemWithTarget:self andAction:@selector(toggleAgentPane:)] != -1)
+		return;
+
+	NSMenuItem* paneItem = [[NSMenuItem alloc] initWithTitle:@"Show Agent Pane" action:@selector(toggleAgentPane:) keyEquivalent:@"a"];
+	paneItem.keyEquivalentModifierMask = NSEventModifierFlagCommand|NSEventModifierFlagControl;
+	paneItem.target = self;
+
+	// After the first group of window commands, before the window list.
+	NSInteger index = 0;
+	while(index < windowMenu.numberOfItems && !windowMenu.itemArray[index].isSeparatorItem)
+		++index;
+	[windowMenu insertItem:[NSMenuItem separatorItem] atIndex:index];
+	[windowMenu insertItem:paneItem atIndex:index+1];
+}
+
+- (DocumentWindowController*)frontmostWindowController
+{
+	for(NSWindow* window in NSApp.orderedWindows)
+	{
+		if([window.delegate isKindOfClass:[DocumentWindowController class]])
+			return (DocumentWindowController*)window.delegate;
+	}
+	return nil;
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem*)item
+{
+	if(item.action == @selector(toggleAgentPane:))
+	{
+		AgentBridgeWindow* window = [_windows objectForKey:[self frontmostWindowController]];
+		BOOL visible = window.pane && window.context.windowController.sidePaneView == window.pane.view;
+		item.title = visible ? @"Hide Agent Pane" : @"Show Agent Pane";
+		return window != nil;
+	}
+	return YES;
+}
+
+// ==============
+// = Agent pane =
+// ==============
+
+- (void)toggleAgentPane:(id)sender
+{
+	AgentBridgeWindow* window = [_windows objectForKey:[self frontmostWindowController]];
+	if(!window)
+		return;
+	BOOL visible = window.pane && window.context.windowController.sidePaneView == window.pane.view;
+	[self setAgentPaneVisible:!visible forWindow:window focus:YES];
+}
+
+- (void)setAgentPaneVisible:(BOOL)flag forWindow:(AgentBridgeWindow*)window focus:(BOOL)focus
+{
+	DocumentWindowController* controller = window.context.windowController;
+	if(!controller)
+		return;
+
+	window.restoredPane = YES; // a choice made before restoring wins
+	if(!flag)
+	{
+		if(window.pane && controller.sidePaneView == window.pane.view)
+			controller.sidePaneView = nil;
+		return [self rememberPaneStateForWindow:window];
+	}
+
+	if(!window.pane)
+	{
+		AgentPaneController* pane = [[AgentPaneController alloc] initWithContext:window.context];
+		NSDictionary* state = [self rememberedPaneStateForWindow:window];
+		if([state[@"tabs"] isKindOfClass:[NSArray class]])
+			pane.restoredTabAgentIdentifiers = state[@"tabs"];
+		else if([state[@"agent"] isKindOfClass:[NSString class]])
+			pane.restoredTabAgentIdentifiers = @[ state[@"agent"] ];
+		pane.restoredSelectedTabIndex = [state[@"selected"] integerValue];
+
+		__weak AgentBridgeWindow* weakWindow = window;
+		pane.environmentProvider = ^NSDictionary*(NSString* agentIdentifier){
+			uint16_t port = weakWindow.claudeServer.port;
+			if([agentIdentifier isEqualToString:@"claude"] && port)
+				return @{ @"CLAUDE_CODE_SSE_PORT": [NSString stringWithFormat:@"%u", port] };
+			return @{ };
+		};
+		__weak AgentBridge* weakSelf = self;
+		pane.closeHandler = ^{
+			if(AgentBridgeWindow* strongWindow = weakWindow)
+				[weakSelf setAgentPaneVisible:NO forWindow:strongWindow focus:NO];
+		};
+		pane.stateChangeHandler = ^{
+			if(AgentBridgeWindow* strongWindow = weakWindow)
+				[weakSelf rememberPaneStateForWindow:strongWindow];
+		};
+		window.pane = pane;
+	}
+	controller.sidePaneView = window.pane.view;
+	if(focus)
+		[window.pane focusAgent];
+	[self rememberPaneStateForWindow:window];
+}
+
+// =========================
+// = Remembered pane state =
+// =========================
+
+// Per project folder: whether the pane was visible and which agent it showed,
+// so reopening a project brings its pane back.
+static NSString* const kUserDefaultsAgentPaneStateKey = @"agentPaneState";
+static NSUInteger const kRememberedProjects = 100;
+
+- (NSDictionary*)rememberedPaneStateForWindow:(AgentBridgeWindow*)window
+{
+	NSString* folder = window.context.workspaceFolders.firstObject;
+	NSDictionary* states = [NSUserDefaults.standardUserDefaults dictionaryForKey:kUserDefaultsAgentPaneStateKey];
+	return folder && [states[folder] isKindOfClass:[NSDictionary class]] ? states[folder] : nil;
+}
+
+- (void)rememberPaneStateForWindow:(AgentBridgeWindow*)window
+{
+	NSString* folder = window.context.workspaceFolders.firstObject;
+	if(!folder)
+		return;
+
+	BOOL visible = window.pane && window.context.windowController.sidePaneView == window.pane.view;
+	NSDictionary* previous = [self rememberedPaneStateForWindow:window];
+	NSMutableDictionary* state = [@{ @"visible": @(visible), @"used": NSDate.date } mutableCopy];
+	if(window.pane.isViewLoaded && window.pane.tabAgentIdentifiers.count)
+	{
+		state[@"tabs"]     = window.pane.tabAgentIdentifiers;
+		state[@"selected"] = @(window.pane.selectedTabIndex);
+	}
+	else if(previous[@"tabs"]) // pane hidden before its tabs were restored, or last tab closed
+	{
+		state[@"tabs"]     = previous[@"tabs"];
+		state[@"selected"] = previous[@"selected"] ?: @0;
+	}
+
+	NSMutableDictionary* states = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kUserDefaultsAgentPaneStateKey] mutableCopy] ?: [NSMutableDictionary dictionary];
+	states[folder] = state;
+
+	if(states.count > kRememberedProjects)
+	{
+		NSArray* byAge = [states keysSortedByValueUsingComparator:^NSComparisonResult(NSDictionary* lhs, NSDictionary* rhs){
+			return [lhs[@"used"] compare:rhs[@"used"] ?: NSDate.distantPast];
+		}];
+		[states removeObjectsForKeys:[byAge subarrayWithRange:NSMakeRange(0, states.count - kRememberedProjects)]];
+	}
+	[NSUserDefaults.standardUserDefaults setObject:states forKey:kUserDefaultsAgentPaneStateKey];
+}
+
+- (void)restorePaneForWindow:(AgentBridgeWindow*)window
+{
+	if(window.restoredPane || !window.context.workspaceFolders.count)
+		return;
+	window.restoredPane = YES;
+	if([[self rememberedPaneStateForWindow:window][@"visible"] boolValue])
+		[self setAgentPaneVisible:YES forWindow:window focus:NO];
+}
+
+- (void)editorContextDidChangeWorkspaceFolders:(AgentEditorContext*)context
+{
+	for(AgentBridgeWindow* window in _windows.objectEnumerator)
+	{
+		if(window.context == context)
+			[self restorePaneForWindow:window];
+	}
 }
 
 - (void)observeValueForKeyPath:(NSString*)keyPath ofObject:(id)object change:(NSDictionary*)change context:(void*)context
@@ -80,6 +257,7 @@ static void* kKVOContext = &kKVOContext;
 	DocumentWindowController* controller = aNotification.object;
 	if(AgentBridgeWindow* window = [_windows objectForKey:controller])
 	{
+		[window.pane shutdown];
 		[window.claudeServer stop];
 		[window.context invalidate];
 		[_windows removeObjectForKey:controller];
@@ -90,6 +268,7 @@ static void* kKVOContext = &kKVOContext;
 {
 	for(AgentBridgeWindow* window in _windows.objectEnumerator.allObjects)
 	{
+		[window.pane shutdown];
 		[window.claudeServer stop];
 		[window.context invalidate];
 	}
@@ -103,8 +282,16 @@ static void* kKVOContext = &kKVOContext;
 
 	AgentBridgeWindow* window = [AgentBridgeWindow new];
 	window.context = [[AgentEditorContext alloc] initWithWindowController:controller];
+	[window.context addObserver:self];
 	[_windows setObject:window forKey:controller];
 	[self updateTransportsForWindow:window];
+
+	// After the window has been laid out, so the pane gets its width.
+	__weak AgentBridgeWindow* weakWindow = window;
+	dispatch_async(dispatch_get_main_queue(), ^{
+		if(AgentBridgeWindow* strongWindow = weakWindow)
+			[self restorePaneForWindow:strongWindow];
+	});
 }
 
 - (void)updateTransportsForWindow:(AgentBridgeWindow*)window

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'">
+<link rel="stylesheet" href="xterm.css">
+<style>
+	html, body { margin: 0; height: 100%; overflow: hidden; }
+	#terminal { position: absolute; top: 4px; right: 0; bottom: 0; left: 6px; }
+	.xterm .xterm-viewport { overflow-y: auto; }
+</style>
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+</head>
+<body>
+<div id="terminal"></div>
+<script>
+"use strict";
+
+// Bridge to AgentTerminalView. Native calls tmConfigure() once the page has
+// loaded, then tmWrite() with base64 encoded output; the page posts input,
+// resize and focus messages back.
+const post = (message) => window.webkit.messageHandlers.terminal.postMessage(message);
+
+let term = null;
+let fit  = null;
+
+function decode (base64)
+{
+	const binary = atob(base64);
+	const bytes  = new Uint8Array(binary.length);
+	for(let i = 0; i < binary.length; ++i)
+		bytes[i] = binary.charCodeAt(i);
+	return bytes;
+}
+
+window.tmConfigure = function (options)
+{
+	document.body.style.background = options.theme.background;
+	if(term)
+	{
+		term.options.fontFamily = options.fontFamily;
+		term.options.fontSize   = options.fontSize;
+		term.options.theme      = options.theme;
+		fit.fit();
+		return;
+	}
+
+	term = new Terminal({
+		fontFamily:       options.fontFamily,
+		fontSize:         options.fontSize,
+		theme:            options.theme,
+		cursorBlink:      true,
+		macOptionIsMeta:  false, // Option types characters on many keyboard layouts
+		scrollback:       10000,
+		allowProposedApi: false,
+	});
+	fit = new FitAddon.FitAddon();
+	term.loadAddon(fit);
+	term.open(document.getElementById("terminal"));
+
+	term.onData((data) => post({ type: "input", data: data }));
+	term.onBinary((data) => post({ type: "binary", data: data }));
+	term.onResize((size) => post({ type: "resize", cols: size.cols, rows: size.rows }));
+	term.textarea.addEventListener("focus", () => post({ type: "focus" }));
+
+	new ResizeObserver(() => fit.fit()).observe(document.getElementById("terminal"));
+	fit.fit();
+	post({ type: "ready", cols: term.cols, rows: term.rows });
+};
+
+window.tmWrite = function (base64)
+{
+	if(term)
+		term.write(decode(base64));
+};
+
+window.tmFocus = function ()
+{
+	if(term)
+		term.focus();
+};
+
+window.tmClear = function ()
+{
+	if(term)
+		term.reset();
+};
+</script>
+</body>
+</html>

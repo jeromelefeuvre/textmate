@@ -42,4 +42,10 @@
 - (NSString*)contentsOfFileAtPath:(NSString*)path;
 // YES when the file is open in TextMate with unsaved changes.
 - (BOOL)hasUnsavedChangesAtPath:(NSString*)path;
+
+// Absolute, standardized form of path when it lies inside one of the
+// workspace folders (symbolic links included), nil otherwise. Relative paths
+// are taken relative to the first workspace folder. Agents only get to read
+// and write what this accepts.
+- (NSString*)workspacePathForPath:(NSString*)path;
 @end

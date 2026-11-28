@@ -28,6 +28,10 @@ extern NSNotificationName const DocumentWindowControllerWillCloseNotification;
 @property (nonatomic) BOOL                                       htmlOutputVisible;
 @property (nonatomic) NSSize                                     htmlOutputSize;
 
+// A pane along the right edge of the window, outside the project layout,
+// owned by whoever sets it (the agent pane). Its width is remembered.
+@property (nonatomic) NSView*                                    sidePaneView;
+
 + (BOOL)restoreSession;
 + (void)disableSessionSave;
 + (void)enableSessionSave;

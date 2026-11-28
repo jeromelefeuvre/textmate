@@ -1,0 +1,12 @@
+upstream:    https://github.com/xtermjs/xterm.js
+packages:    @xterm/xterm 6.0.0, @xterm/addon-fit 0.11.0 (npm registry, MIT)
+synced:      2026-11-28
+
+files, byte-for-byte from the npm packages:
+  xterm.js      <- @xterm/xterm/lib/xterm.js
+  xterm.css     <- @xterm/xterm/css/xterm.css
+  addon-fit.js  <- @xterm/addon-fit/lib/addon-fit.js
+  LICENSE, LICENSE.addon-fit
+
+Used by Frameworks/AgentBridge (the agent pane terminal); copied into
+TextMate.app/Contents/Resources/AgentTerminal/.

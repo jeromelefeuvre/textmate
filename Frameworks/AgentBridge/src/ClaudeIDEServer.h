@@ -12,6 +12,9 @@
 - (void)start;
 - (void)stop; // removes the lock file, drops clients and dismisses pending diffs
 
+// The local port once the lock file is written, 0 before.
+@property (nonatomic, readonly) uint16_t port;
+
 // Removes lock files left behind by TextMate processes that are gone.
 + (void)removeStaleLockFilesInDirectory:(NSString*)lockDirectory;
 @end
