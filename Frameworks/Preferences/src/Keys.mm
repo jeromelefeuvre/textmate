@@ -30,6 +30,7 @@ static NSDictionary* default_settings ()
 		kUserDefaultsRMateServerListenKey:       kRMateServerListenLocalhost,
 		kUserDefaultsRMateServerPortKey:         @"52698",
 		kUserDefaultsClaudeIDEServerEnabledKey:  @YES,
+		kUserDefaultsGeminiIDEServerEnabledKey:  @YES,
 		kUserDefaultsAnthropicModelKey:          @"claude-opus-5-5",
 		kUserDefaultsLicenseOwnerKey:            NSFullUserName(),
 		kUserDefaultsLineNumbersKey:             @YES,
@@ -109,6 +110,7 @@ NSString* const kRMateServerListenRemote                = @"remote";
 // ==========
 
 NSString* const kUserDefaultsClaudeIDEServerEnabledKey  = @"claudeIDEServerEnabled";
+NSString* const kUserDefaultsGeminiIDEServerEnabledKey  = @"geminiIDEServerEnabled";
 NSString* const kUserDefaultsAgentCommandKey            = @"agentCommand";
 NSString* const kUserDefaultsAnthropicModelKey          = @"anthropicModel";
 

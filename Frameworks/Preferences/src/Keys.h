@@ -65,6 +65,7 @@ extern NSString* const kRMateServerListenRemote;
 // ==========
 
 extern NSString* const kUserDefaultsClaudeIDEServerEnabledKey;
+extern NSString* const kUserDefaultsGeminiIDEServerEnabledKey;
 extern NSString* const kUserDefaultsAgentCommandKey; // ACP agent, run through a login shell
 extern NSString* const kUserDefaultsAnthropicModelKey;
 
