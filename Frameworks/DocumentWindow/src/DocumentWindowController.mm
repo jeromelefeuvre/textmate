@@ -84,7 +84,7 @@ static void show_command_error (std::string const& message, oak::uuid_t const& u
 	}];
 }
 
-@interface DocumentWindowController () <NSWindowDelegate, NSTouchBarDelegate, OakTabBarViewDelegate, OakTabBarViewDataSource, OakTextViewDelegate, OakUserDefaultsObserver, FileBrowserDelegate, FindDelegate, OakHTMLOutputTabViewDelegate, OakHTMLOutputDockTarget>
+@interface DocumentWindowController () <NSWindowDelegate, NSTouchBarDelegate, OakTabBarViewDelegate, OakTabBarViewDataSource, OakTextViewDelegate, OakUserDefaultsObserver, FileBrowserDelegate, FindDelegate, OakHTMLOutputTabViewDelegate, OakHTMLOutputDockTarget, NSSplitViewDelegate>
 {
 	NSMutableSet<NSUUID*>*                 _stickyDocumentIdentifiers;
 
@@ -100,6 +100,7 @@ static void show_command_error (std::string const& message, oak::uuid_t const& u
 }
 @property (nonatomic) NSTitlebarAccessoryViewController* titlebarViewController;
 @property (nonatomic) ProjectLayoutView*          layoutView;
+@property (nonatomic) NSSplitView*                sidePaneSplitView;
 @property (nonatomic) OakTabBarView*              tabBarView;
 @property (nonatomic) OakDocumentView*            documentView;
 @property (nonatomic) OakTextView*                textView;
@@ -220,11 +221,19 @@ static NSArray* const kObservedKeyPaths = @[ @"arrayController.arrangedObjects.p
 		_titlebarViewController.fullScreenMinHeight = NSHeight(self.tabBarView.frame);
 		[self.window addTitlebarAccessoryViewController:_titlebarViewController];
 
-		OakAddAutoLayoutViewsToSuperview(@[ self.layoutView ], self.window.contentView);
+		// The project layout and, when shown, the side pane to its right.
+		self.sidePaneSplitView = [[NSSplitView alloc] initWithFrame:NSZeroRect];
+		self.sidePaneSplitView.vertical     = YES;
+		self.sidePaneSplitView.dividerStyle = NSSplitViewDividerStyleThin;
+		self.sidePaneSplitView.delegate     = self;
+		[self.sidePaneSplitView addArrangedSubview:self.layoutView];
+		[self.sidePaneSplitView setHoldingPriority:NSLayoutPriorityDefaultLow forSubviewAtIndex:0];
+
+		OakAddAutoLayoutViewsToSuperview(@[ self.sidePaneSplitView ], self.window.contentView);
 		self.window.initialFirstResponder = self.textView;
 
-		[self.window.contentView addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|[view]|" options:0 metrics:nil views:@{ @"view": self.layoutView }]];
-		[self.window.contentView addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|[view]|" options:0 metrics:nil views:@{ @"view": self.layoutView }]];
+		[self.window.contentView addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|[view]|" options:0 metrics:nil views:@{ @"view": self.sidePaneSplitView }]];
+		[self.window.contentView addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|[view]|" options:0 metrics:nil views:@{ @"view": self.sidePaneSplitView }]];
 
 		_arrayController = [[NSArrayController alloc] init];
 		[_arrayController bind:NSContentBinding toObject:self withKeyPath:@"documents" options:nil];
@@ -2119,6 +2128,66 @@ static NSArray* const kObservedKeyPaths = @[ @"arrayController.arrangedObjects.p
 		return;
 	self.htmlOutputPlacement        = @"window"; // output keeps going to the window the tabs went to
 	self.htmlOutputWindowController = controller;
+}
+
+// =============
+// = Side Pane =
+// =============
+
+static NSString* const kUserDefaultsSidePaneWidthKey = @"sidePaneWidth";
+static CGFloat const kSidePaneMinWidth   = 260;
+static CGFloat const kLayoutMinWidth     = 300;
+
+- (NSView*)sidePaneView
+{
+	NSArray* views = self.sidePaneSplitView.arrangedSubviews;
+	return views.count > 1 ? views[1] : nil;
+}
+
+- (void)setSidePaneView:(NSView*)aView
+{
+	NSView* current = self.sidePaneView;
+	if(current == aView)
+		return;
+
+	if(current)
+	{
+		if([self.window.firstResponder isKindOfClass:[NSView class]] && [(NSView*)self.window.firstResponder isDescendantOf:current])
+			[self.window makeFirstResponder:self.textView];
+		[self.sidePaneSplitView removeArrangedSubview:current];
+		[current removeFromSuperview];
+	}
+
+	if(aView)
+	{
+		[self.sidePaneSplitView addArrangedSubview:aView];
+		[self.sidePaneSplitView setHoldingPriority:NSLayoutPriorityDefaultLow+1 forSubviewAtIndex:1];
+
+		NSInteger saved = [NSUserDefaults.standardUserDefaults integerForKey:kUserDefaultsSidePaneWidthKey];
+		CGFloat width   = MAX(kSidePaneMinWidth, saved > 0 ? saved : 420);
+		[self.sidePaneSplitView layoutSubtreeIfNeeded];
+		CGFloat total   = NSWidth(self.sidePaneSplitView.bounds);
+		width = MIN(width, MAX(kSidePaneMinWidth, total - kLayoutMinWidth));
+		[self.sidePaneSplitView setPosition:total - width - self.sidePaneSplitView.dividerThickness ofDividerAtIndex:0];
+	}
+}
+
+- (CGFloat)splitView:(NSSplitView*)splitView constrainMinCoordinate:(CGFloat)proposedMinimumPosition ofSubviewAt:(NSInteger)dividerIndex
+{
+	return MAX(proposedMinimumPosition, kLayoutMinWidth);
+}
+
+- (CGFloat)splitView:(NSSplitView*)splitView constrainMaxCoordinate:(CGFloat)proposedMaximumPosition ofSubviewAt:(NSInteger)dividerIndex
+{
+	return MIN(proposedMaximumPosition, NSWidth(splitView.bounds) - kSidePaneMinWidth - splitView.dividerThickness);
+}
+
+- (void)splitViewDidResizeSubviews:(NSNotification*)aNotification
+{
+	// Only a drag of the divider changes the remembered width.
+	NSView* pane = self.sidePaneView;
+	if(pane && NSApp.currentEvent.type == NSEventTypeLeftMouseDragged)
+		[NSUserDefaults.standardUserDefaults setInteger:round(NSWidth(pane.frame)) forKey:kUserDefaultsSidePaneWidthKey];
 }
 
 // ===========================

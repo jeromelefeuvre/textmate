@@ -97,6 +97,16 @@ target_sources(TextMate PRIVATE ${_fw_res})
 set_source_files_properties(${_fw_res} PROPERTIES
   MACOSX_PACKAGE_LOCATION Resources)
 
+# Agent pane terminal: xterm.js (vendor/xterm) and the page hosting it
+set(_agent_terminal_res
+  "${CMAKE_SOURCE_DIR}/Frameworks/AgentBridge/resources/AgentTerminal/terminal.html"
+  "${CMAKE_SOURCE_DIR}/vendor/xterm/xterm.js"
+  "${CMAKE_SOURCE_DIR}/vendor/xterm/xterm.css"
+  "${CMAKE_SOURCE_DIR}/vendor/xterm/addon-fit.js")
+target_sources(TextMate PRIVATE ${_agent_terminal_res})
+set_source_files_properties(${_agent_terminal_res} PROPERTIES
+  MACOSX_PACKAGE_LOCATION "Resources/AgentTerminal")
+
 # TMFileReference resources go in Resources/DocumentTypes/ subdirectory
 file(GLOB _doctype_res CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/Frameworks/TMFileReference/resources/*.icns"

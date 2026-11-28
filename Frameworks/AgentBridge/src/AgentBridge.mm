@@ -4,6 +4,7 @@
 #import "AgentChatWindowController.h"
 #import "AcpClient.h"
 #import "AnthropicAgent.h"
+#import "AgentPaneController.h"
 #import <DocumentWindow/DocumentWindowController.h>
 #import <Preferences/Keys.h>
 #import <Preferences/AgentKeychain.h>
@@ -15,6 +16,7 @@ static void* kKVOContext = &kKVOContext;
 @property (nonatomic) ClaudeIDEServer* claudeServer;
 @property (nonatomic) AgentChatWindowController* chat;
 @property (nonatomic) NSString* chatBackend; // the setting the chat was created with
+@property (nonatomic) AgentPaneController* pane;
 @end
 
 @implementation AgentBridgeWindow
@@ -80,15 +82,19 @@ static void* kKVOContext = &kKVOContext;
 	if(!windowMenu || [windowMenu itemWithTitle:@"Agent Chat"])
 		return;
 
-	NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:@"Agent Chat" action:@selector(showAgentChat:) keyEquivalent:@""];
-	item.target = self;
+	NSMenuItem* chatItem = [[NSMenuItem alloc] initWithTitle:@"Agent Chat" action:@selector(showAgentChat:) keyEquivalent:@""];
+	chatItem.target = self;
+	NSMenuItem* paneItem = [[NSMenuItem alloc] initWithTitle:@"Show Agent Pane" action:@selector(toggleAgentPane:) keyEquivalent:@"a"];
+	paneItem.keyEquivalentModifierMask = NSEventModifierFlagCommand|NSEventModifierFlagControl;
+	paneItem.target = self;
 
 	// After the first group of window commands, before the window list.
 	NSInteger index = 0;
 	while(index < windowMenu.numberOfItems && !windowMenu.itemArray[index].isSeparatorItem)
 		++index;
 	[windowMenu insertItem:[NSMenuItem separatorItem] atIndex:index];
-	[windowMenu insertItem:item atIndex:index+1];
+	[windowMenu insertItem:paneItem atIndex:index+1];
+	[windowMenu insertItem:chatItem atIndex:index+2];
 }
 
 - (DocumentWindowController*)frontmostWindowController
@@ -110,6 +116,13 @@ static void* kKVOContext = &kKVOContext;
 {
 	if(item.action == @selector(showAgentChat:))
 		return [self frontmostWindowController] != nil;
+	if(item.action == @selector(toggleAgentPane:))
+	{
+		AgentBridgeWindow* window = [_windows objectForKey:[self frontmostWindowController]];
+		BOOL visible = window.pane && window.context.windowController.sidePaneView == window.pane.view;
+		item.title = visible ? @"Hide Agent Pane" : @"Show Agent Pane";
+		return window != nil;
+	}
 	return YES;
 }
 
@@ -149,6 +162,42 @@ static void* kKVOContext = &kKVOContext;
 	[window.chat showWindow:self];
 }
 
+// ==============
+// = Agent pane =
+// ==============
+
+- (void)toggleAgentPane:(id)sender
+{
+	AgentBridgeWindow* window = [_windows objectForKey:[self frontmostWindowController]];
+	DocumentWindowController* controller = window.context.windowController;
+	if(!controller)
+		return;
+
+	if(controller.sidePaneView && controller.sidePaneView == window.pane.view)
+	{
+		controller.sidePaneView = nil;
+		return;
+	}
+
+	if(!window.pane)
+	{
+		window.pane = [[AgentPaneController alloc] initWithContext:window.context];
+		__weak AgentBridgeWindow* weakWindow = window;
+		window.pane.environmentProvider = ^NSDictionary*(NSString* agentIdentifier){
+			uint16_t port = weakWindow.claudeServer.port;
+			if([agentIdentifier isEqualToString:@"claude"] && port)
+				return @{ @"CLAUDE_CODE_SSE_PORT": [NSString stringWithFormat:@"%u", port] };
+			return @{ };
+		};
+		__weak DocumentWindowController* weakController = controller;
+		window.pane.closeHandler = ^{
+			weakController.sidePaneView = nil;
+		};
+	}
+	controller.sidePaneView = window.pane.view;
+	[window.pane focusAgent];
+}
+
 - (void)showSettingsAlert:(NSString*)messageText informativeText:(NSString*)informativeText
 {
 	NSAlert* alert = [NSAlert new];
@@ -179,6 +228,7 @@ static void* kKVOContext = &kKVOContext;
 	if(AgentBridgeWindow* window = [_windows objectForKey:controller])
 	{
 		[window.chat shutdown];
+		[window.pane shutdown];
 		[window.claudeServer stop];
 		[window.context invalidate];
 		[_windows removeObjectForKey:controller];
@@ -190,6 +240,7 @@ static void* kKVOContext = &kKVOContext;
 	for(AgentBridgeWindow* window in _windows.objectEnumerator.allObjects)
 	{
 		[window.chat shutdown];
+		[window.pane shutdown];
 		[window.claudeServer stop];
 		[window.context invalidate];
 	}

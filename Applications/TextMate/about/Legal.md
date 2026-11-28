@@ -24,6 +24,12 @@ TextMate vendors [xdiff][] from the [Git project][git-repo], originally based on
 
 xdiff is licensed under the [GNU Lesser General Public License v2.1][lgpl-2.1].
 
+## xterm.js
+
+[xterm.js][] is copyright The xterm.js authors.
+
+xterm.js is licensed under the [MIT license][mit-xterm].
+
 ## Boost
 
 [Boost][] is used as a header-only library.
@@ -44,6 +50,8 @@ sparsehash is licensed under the [3-clause BSD license][bsd-sparsehash].
 [xdiff]: https://github.com/git/git/tree/master/xdiff
 [git-repo]: https://github.com/git/git
 [lgpl-2.1]: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+[xterm.js]: https://github.com/xtermjs/xterm.js
+[mit-xterm]: https://github.com/xtermjs/xterm.js/blob/master/LICENSE
 [Boost]: https://www.boost.org/
 [bsl-1.0]: https://www.boost.org/LICENSE_1_0.txt
 [sparsehash]: https://github.com/sparsehash/sparsehash

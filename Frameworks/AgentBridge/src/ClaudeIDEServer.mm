@@ -112,6 +112,11 @@ static os_log_t Log ()
 	[self removeLockFile];
 }
 
+- (uint16_t)port
+{
+	return _lockFilePath && _listener ? nw_listener_get_port(_listener) : 0;
+}
+
 - (void)listenerDidBecomeReady
 {
 	_lockFilePath = [_lockDirectory stringByAppendingPathComponent:[NSString stringWithFormat:@"%u.lock", nw_listener_get_port(_listener)]];
