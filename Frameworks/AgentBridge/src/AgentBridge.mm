@@ -141,7 +141,12 @@ static void* kKVOContext = &kKVOContext;
 	if(!window.pane)
 	{
 		AgentPaneController* pane = [[AgentPaneController alloc] initWithContext:window.context];
-		pane.preferredAgentIdentifier = [self rememberedPaneStateForWindow:window][@"agent"];
+		NSDictionary* state = [self rememberedPaneStateForWindow:window];
+		if([state[@"tabs"] isKindOfClass:[NSArray class]])
+			pane.restoredTabAgentIdentifiers = state[@"tabs"];
+		else if([state[@"agent"] isKindOfClass:[NSString class]])
+			pane.restoredTabAgentIdentifiers = @[ state[@"agent"] ];
+		pane.restoredSelectedTabIndex = [state[@"selected"] integerValue];
 
 		__weak AgentBridgeWindow* weakWindow = window;
 		pane.environmentProvider = ^NSDictionary*(NSString* agentIdentifier){
@@ -155,7 +160,7 @@ static void* kKVOContext = &kKVOContext;
 			if(AgentBridgeWindow* strongWindow = weakWindow)
 				[weakSelf setAgentPaneVisible:NO forWindow:strongWindow focus:NO];
 		};
-		pane.agentChangeHandler = ^(NSString* agentIdentifier){
+		pane.stateChangeHandler = ^{
 			if(AgentBridgeWindow* strongWindow = weakWindow)
 				[weakSelf rememberPaneStateForWindow:strongWindow];
 		};
@@ -190,12 +195,20 @@ static NSUInteger const kRememberedProjects = 100;
 		return;
 
 	BOOL visible = window.pane && window.context.windowController.sidePaneView == window.pane.view;
-	NSString* agent = window.pane.agentIdentifier ?: [self rememberedPaneStateForWindow:window][@"agent"];
+	NSDictionary* previous = [self rememberedPaneStateForWindow:window];
+	NSMutableDictionary* state = [@{ @"visible": @(visible), @"used": NSDate.date } mutableCopy];
+	if(window.pane.isViewLoaded && window.pane.tabAgentIdentifiers.count)
+	{
+		state[@"tabs"]     = window.pane.tabAgentIdentifiers;
+		state[@"selected"] = @(window.pane.selectedTabIndex);
+	}
+	else if(previous[@"tabs"]) // pane hidden before its tabs were restored, or last tab closed
+	{
+		state[@"tabs"]     = previous[@"tabs"];
+		state[@"selected"] = previous[@"selected"] ?: @0;
+	}
 
 	NSMutableDictionary* states = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kUserDefaultsAgentPaneStateKey] mutableCopy] ?: [NSMutableDictionary dictionary];
-	NSMutableDictionary* state = [@{ @"visible": @(visible), @"used": NSDate.date } mutableCopy];
-	if(agent)
-		state[@"agent"] = agent;
 	states[folder] = state;
 
 	if(states.count > kRememberedProjects)

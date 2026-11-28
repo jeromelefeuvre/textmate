@@ -6,8 +6,9 @@
 // hosts them. Claude through the Anthropic API and ACP agents use the chat
 // view, driven by an AgentSession.
 //
-// Each agent keeps its own session: picking another agent hides the current
-// one without stopping it. Sessions end with the window, or from the picker.
+// The pane has tabs, each running its own agent session (two tabs on one
+// agent are two sessions). Background tabs keep running; sessions end when
+// their tab or the window closes. Closing the last tab hides the pane.
 
 @class AgentEditorContext;
 
@@ -19,12 +20,16 @@
 @property (nonatomic, copy) NSDictionary<NSString*, NSString*>*(^environmentProvider)(NSString* agentIdentifier);
 @property (nonatomic, copy) void(^closeHandler)(void);
 
-// The agent to show first, when available (the window's remembered choice).
-@property (nonatomic, copy) NSString* preferredAgentIdentifier;
-@property (nonatomic, readonly) NSString* agentIdentifier;
-// Called when the user picks another agent.
-@property (nonatomic, copy) void(^agentChangeHandler)(NSString* agentIdentifier);
+// Tabs to recreate when the pane first loads (agent identifiers), and which
+// one to select. A restored tab starts its agent when first shown.
+@property (nonatomic, copy) NSArray<NSString*>* restoredTabAgentIdentifiers;
+@property (nonatomic) NSInteger restoredSelectedTabIndex;
+
+@property (nonatomic, readonly) NSArray<NSString*>* tabAgentIdentifiers;
+@property (nonatomic, readonly) NSInteger selectedTabIndex;
+// Called when tabs are opened, closed, selected or change agent.
+@property (nonatomic, copy) void(^stateChangeHandler)(void);
 
 - (void)focusAgent;
-- (void)shutdown; // stops every agent session of the pane
+- (void)shutdown; // stops the agent of every tab
 @end

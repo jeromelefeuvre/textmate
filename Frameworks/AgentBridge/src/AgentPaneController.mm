@@ -118,19 +118,30 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 // = Pane =
 // ========
 
-// One running agent and the view showing it. A pane keeps one per agent, so
-// switching agents in the picker leaves the others running.
-@interface AgentPaneSession : NSObject
-@property (nonatomic) NSString* command;          // what was started; an ACP session is replaced when Settings change it
-@property (nonatomic) NSView* view;
-@property (nonatomic) AgentTerminalView* terminal; // terminal agents
+// =========
+// = Tabs  =
+// =========
+
+// One tab: the agent it runs and, once the tab has been shown, its session.
+// Every tab has its own session, two tabs on one agent included.
+@interface AgentPaneTab : NSObject
+@property (nonatomic) AgentPaneAgent* agent;
+@property (nonatomic) NSString* command;             // what was started; an ACP session is replaced when Settings change it
+@property (nonatomic) NSView* view;                  // session view, or a message when the agent cannot start
+@property (nonatomic) AgentTerminalView* terminal;   // terminal agents
 @property (nonatomic) AgentChatViewController* chat; // chat agents
+@property (nonatomic) NSView* tabView;               // its item in the tab strip
 @end
 
-@implementation AgentPaneSession
-- (BOOL)isLive
+@implementation AgentPaneTab
+- (BOOL)hasSession
 {
-	return _terminal ? _terminal.isRunning : _chat != nil;
+	return _terminal || _chat;
+}
+
+- (BOOL)isBusy
+{
+	return _terminal ? _terminal.isRunning : _chat.isBusy;
 }
 
 - (void)stop
@@ -138,17 +149,87 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 	[_terminal terminate];
 	[_chat shutdown];
 	[_view removeFromSuperview];
+	_terminal = nil;
+	_chat     = nil;
+	_view     = nil;
 }
 @end
+
+// An item of the tab strip: a title and a close button.
+@interface AgentPaneTabItemView : NSView
+@property (nonatomic) NSTextField* label;
+@property (nonatomic) NSButton* closeButton;
+@property (nonatomic, getter = isSelected) BOOL selected;
+@property (nonatomic, copy) void(^clickHandler)(void);
+@end
+
+@implementation AgentPaneTabItemView
+- (instancetype)init
+{
+	if(self = [super initWithFrame:NSZeroRect])
+	{
+		self.wantsLayer = YES;
+		self.layer.cornerRadius = 5;
+
+		_label = [NSTextField labelWithString:@""];
+		_label.font          = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+		_label.lineBreakMode = NSLineBreakByTruncatingTail;
+		[_label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+		NSImage* xmark = [NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:@"Close tab"];
+		_closeButton = [NSButton buttonWithImage:[xmark imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:8 weight:NSFontWeightSemibold]] target:nil action:nil];
+		_closeButton.bordered = NO;
+		_closeButton.toolTip  = @"Close tab";
+
+		NSStackView* stack = [NSStackView stackViewWithViews:@[ _label, _closeButton ]];
+		stack.spacing    = 4;
+		stack.edgeInsets = NSEdgeInsetsMake(2, 8, 2, 4);
+		stack.translatesAutoresizingMaskIntoConstraints = NO;
+		[self addSubview:stack];
+		[NSLayoutConstraint activateConstraints:@[
+			[stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+			[stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+			[stack.topAnchor constraintEqualToAnchor:self.topAnchor],
+			[stack.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+			[self.widthAnchor constraintLessThanOrEqualToConstant:180],
+		]];
+	}
+	return self;
+}
+
+- (BOOL)wantsUpdateLayer { return YES; }
+
+- (void)updateLayer
+{
+	self.layer.backgroundColor = _selected ? NSColor.quaternaryLabelColor.CGColor : NSColor.clearColor.CGColor;
+}
+
+- (void)setSelected:(BOOL)flag
+{
+	_selected = flag;
+	_label.textColor = flag ? NSColor.labelColor : NSColor.secondaryLabelColor;
+	self.needsDisplay = YES;
+}
+
+- (void)mouseDown:(NSEvent*)anEvent
+{
+	if(self.clickHandler)
+		self.clickHandler();
+}
+@end
+
+// ========
+// = Pane =
+// ========
 
 @interface AgentPaneController ()
 {
 	AgentEditorContext* _context;
+	NSStackView* _tabStrip;
 	NSPopUpButton* _agentPopUp;
 	NSView* _body;
-	NSView* _shownView;
-	AgentPaneAgent* _agent;
-	NSMutableDictionary<NSString*, AgentPaneSession*>* _sessions; // agent identifier -> session
+	NSMutableArray<AgentPaneTab*>* _tabs;
+	AgentPaneTab* _selectedTab;
 	NSSet<NSString*>* _installed;
 	BOOL _wantsFocus;
 }
@@ -159,26 +240,40 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 {
 	if(self = [super initWithNibName:nil bundle:nil])
 	{
-		_context  = context;
-		_sessions = [NSMutableDictionary dictionary];
+		_context = context;
+		_tabs    = [NSMutableArray array];
 	}
 	return self;
 }
 
 - (void)loadView
 {
+	_tabStrip = [NSStackView new];
+	_tabStrip.spacing = 2;
+	_tabStrip.distribution = NSStackViewDistributionGravityAreas;
+	[_tabStrip setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+	[_tabStrip setClippingResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+	NSButton* newTabButton = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:@"New tab"] target:self action:@selector(showNewTabMenu:)];
+	newTabButton.bordered = NO;
+	newTabButton.toolTip  = @"New tab";
+
+	NSButton* closeButton = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"sidebar.right" accessibilityDescription:@"Hide agent pane"] target:self action:@selector(close:)];
+	closeButton.bordered = NO;
+	closeButton.toolTip  = @"Hide the agent pane (⌃⌘A)";
+
+	NSView* spacer = [NSView new];
+	[spacer setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+	NSStackView* tabRow = [NSStackView stackViewWithViews:@[ _tabStrip, newTabButton, spacer, closeButton ]];
+	tabRow.edgeInsets = NSEdgeInsetsMake(4, 6, 2, 8);
+
 	_agentPopUp = [NSPopUpButton new];
 	_agentPopUp.bordered         = NO;
 	_agentPopUp.font             = [NSFont systemFontOfSize:NSFont.systemFontSize weight:NSFontWeightMedium];
 	_agentPopUp.autoenablesItems = NO;
-	_agentPopUp.toolTip          = @"Agent";
-
-	NSButton* closeButton = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:@"Close agent pane"] target:self action:@selector(close:)];
-	closeButton.bordered = NO;
-	closeButton.toolTip  = @"Hide the agent pane (⌃⌘A)";
-
-	NSStackView* header = [NSStackView stackViewWithViews:@[ _agentPopUp, closeButton ]];
-	header.edgeInsets = NSEdgeInsetsMake(4, 6, 4, 8);
+	_agentPopUp.toolTip          = @"Agent of this tab";
+	NSStackView* agentRow = [NSStackView stackViewWithViews:@[ _agentPopUp ]];
+	agentRow.edgeInsets = NSEdgeInsetsMake(0, 6, 4, 8);
 	[_agentPopUp setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
 
 	NSBox* separator = [NSBox new];
@@ -186,10 +281,10 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 
 	_body = [NSView new];
 
-	NSStackView* stack = [NSStackView stackViewWithViews:@[ header, separator, _body ]];
+	NSStackView* stack = [NSStackView stackViewWithViews:@[ tabRow, agentRow, separator, _body ]];
 	stack.orientation = NSUserInterfaceLayoutOrientationVertical;
 	stack.spacing     = 0;
-	for(NSView* view in @[ header, separator, _body ])
+	for(NSView* view in @[ tabRow, agentRow, separator, _body ])
 		[view.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active = YES;
 	[_body setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationVertical];
 	[_body setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationVertical];
@@ -199,20 +294,25 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 
 	FindInstalledAgents(^(NSSet<NSString*>* installed){
 		_installed = installed;
+		if(!_tabs.count)
+			[self restoreTabs];
 		[self rebuildMenu];
-		if(!_agent)
-			[self selectAgent:[self initialAgent]];
 	});
-}
-
-- (NSString*)agentIdentifier
-{
-	return _agent.identifier;
 }
 
 - (NSArray<AgentPaneAgent*>*)allAgents
 {
 	return [AgentPaneAgent.terminalAgents arrayByAddingObjectsFromArray:@[ AgentPaneAgent.anthropicAgent, AgentPaneAgent.acpAgent ]];
+}
+
+- (AgentPaneAgent*)agentWithIdentifier:(NSString*)identifier
+{
+	for(AgentPaneAgent* agent in [self allAgents])
+	{
+		if([agent.identifier isEqualToString:identifier])
+			return agent;
+	}
+	return nil;
 }
 
 - (BOOL)isAvailable:(AgentPaneAgent*)agent
@@ -226,171 +326,327 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 	return NO;
 }
 
-// The window's remembered agent, then the last one used anywhere, then the
-// first installed command-line agent.
-- (AgentPaneAgent*)initialAgent
+// The last agent used anywhere, else the first installed command-line agent.
+- (AgentPaneAgent*)defaultAgent
 {
-	NSArray* candidates = @[ self.preferredAgentIdentifier ?: @"", [NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsAgentPaneAgentKey] ?: @"" ];
-	for(NSString* identifier in candidates)
+	AgentPaneAgent* agent = [self agentWithIdentifier:[NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsAgentPaneAgentKey]];
+	if(agent && [self isAvailable:agent])
+		return agent;
+	for(AgentPaneAgent* candidate in AgentPaneAgent.terminalAgents)
 	{
-		for(AgentPaneAgent* agent in [self allAgents])
-		{
-			if([agent.identifier isEqualToString:identifier] && [self isAvailable:agent])
-				return agent;
-		}
-	}
-	for(AgentPaneAgent* agent in AgentPaneAgent.terminalAgents)
-	{
-		if([self isAvailable:agent])
-			return agent;
+		if([self isAvailable:candidate])
+			return candidate;
 	}
 	return nil;
+}
+
+// ==================
+// = Restored state =
+// ==================
+
+- (NSArray<NSString*>*)tabAgentIdentifiers
+{
+	return [_tabs valueForKeyPath:@"agent.identifier"];
+}
+
+- (NSInteger)selectedTabIndex
+{
+	return _selectedTab ? [_tabs indexOfObject:_selectedTab] : 0;
+}
+
+// Restored tabs only start their agent when first shown.
+- (void)restoreTabs
+{
+	for(NSString* identifier in self.restoredTabAgentIdentifiers)
+	{
+		AgentPaneAgent* agent = [self agentWithIdentifier:identifier];
+		if(agent && [self isAvailable:agent])
+			[self addTabForAgent:agent select:NO];
+	}
+	if(!_tabs.count)
+	{
+		if(AgentPaneAgent* agent = [self defaultAgent])
+			[self addTabForAgent:agent select:NO];
+	}
+
+	NSInteger index = MIN(MAX(self.restoredSelectedTabIndex, 0), (NSInteger)_tabs.count - 1);
+	if(_tabs.count)
+		[self selectTab:_tabs[index]];
+	else
+		[self showView:[self placeholderView]];
+}
+
+- (void)notifyStateChange
+{
+	if(self.stateChangeHandler)
+		self.stateChangeHandler();
+}
+
+// ========
+// = Tabs =
+// ========
+
+- (AgentPaneTab*)addTabForAgent:(AgentPaneAgent*)agent select:(BOOL)select
+{
+	AgentPaneTab* tab = [AgentPaneTab new];
+	tab.agent = agent;
+
+	AgentPaneTabItemView* item = [AgentPaneTabItemView new];
+	__weak AgentPaneController* weakSelf = self;
+	__weak AgentPaneTab* weakTab = tab;
+	item.clickHandler = ^{
+		if(AgentPaneTab* strongTab = weakTab)
+			[weakSelf selectTab:strongTab];
+	};
+	item.closeButton.target = self;
+	item.closeButton.action = @selector(closeTabFromButton:);
+	tab.tabView = item;
+
+	[_tabs addObject:tab];
+	[_tabStrip addView:item inGravity:NSStackViewGravityLeading];
+	[self updateTabTitles];
+	if(select)
+		[self selectTab:tab];
+	return tab;
+}
+
+// Tabs on the same agent are numbered: Claude Code, Claude Code 2, ...
+- (void)updateTabTitles
+{
+	NSCountedSet* seen = [NSCountedSet set];
+	for(AgentPaneTab* tab in _tabs)
+	{
+		[seen addObject:tab.agent.identifier];
+		NSUInteger count = [seen countForObject:tab.agent.identifier];
+		AgentPaneTabItemView* item = (AgentPaneTabItemView*)tab.tabView;
+		item.label.stringValue = count > 1 ? [NSString stringWithFormat:@"%@ %lu", tab.agent.title, count] : tab.agent.title;
+		item.toolTip  = item.label.stringValue;
+		item.selected = tab == _selectedTab;
+	}
+}
+
+- (void)selectTab:(AgentPaneTab*)tab
+{
+	BOOL hadFocus = [self focusIsInPane];
+	_selectedTab = tab;
+	if(tab)
+		[NSUserDefaults.standardUserDefaults setObject:tab.agent.identifier forKey:kUserDefaultsAgentPaneAgentKey];
+
+	if(tab && tab.command && ![tab.command isEqualToString:tab.agent.command ?: @""])
+		[tab stop]; // the ACP command changed in Settings
+	if(tab && !tab.hasSession)
+		[self startSessionForTab:tab];
+
+	[self showView:tab ? tab.view : [self placeholderView]];
+	[self updateTabTitles];
+	[self rebuildMenu];
+	[self notifyStateChange];
+	if(hadFocus || _wantsFocus || self.view.window.firstResponder == self.view.window)
+		[self focusAgent];
+}
+
+- (void)startSessionForTab:(AgentPaneTab*)tab
+{
+	AgentPaneAgent* agent = tab.agent;
+	[tab.view removeFromSuperview];
+	tab.command = agent.command ?: @"";
+
+	if(agent.kind == AgentPaneAgentKindTerminal)
+	{
+		NSDictionary* environment = self.environmentProvider ? self.environmentProvider(agent.identifier) : @{ };
+		NSString* directory = _context.workspaceFolders.firstObject ?: NSHomeDirectory();
+		tab.terminal = [[AgentTerminalView alloc] initWithCommand:agent.command directory:directory environment:environment ?: @{ }];
+		tab.view     = tab.terminal;
+	}
+	else if(agent.kind == AgentPaneAgentKindAnthropic && !AgentKeychainAnthropicAPIKey() && !NSProcessInfo.processInfo.environment[@"ANTHROPIC_API_KEY"].length)
+	{
+		tab.command = nil;
+		tab.view    = [self missingKeyView]; // retried when the pane reappears
+	}
+	else
+	{
+		id <AgentSession> session = agent.kind == AgentPaneAgentKindAnthropic ? [[AnthropicAgent alloc] initWithContext:_context] : [[AcpClient alloc] initWithCommand:agent.command context:_context];
+		tab.chat = [[AgentChatViewController alloc] initWithSession:session context:_context];
+		tab.view = tab.chat.view;
+	}
+}
+
+- (void)closeTabFromButton:(NSButton*)sender
+{
+	for(AgentPaneTab* tab in _tabs)
+	{
+		if([sender isDescendantOf:tab.tabView])
+			return [self closeTab:tab];
+	}
+}
+
+- (void)closeTab:(AgentPaneTab*)tab
+{
+	void(^close)(void) = ^{
+		NSUInteger index = [_tabs indexOfObject:tab];
+		[tab stop];
+		[tab.tabView removeFromSuperview];
+		[_tabs removeObject:tab];
+		if(_selectedTab == tab)
+		{
+			_selectedTab = nil;
+			if(_tabs.count)
+				[self selectTab:_tabs[MIN(index, _tabs.count - 1)]];
+		}
+		[self updateTabTitles];
+		if(!_tabs.count)
+		{
+			[self showView:nil];
+			[self notifyStateChange];
+			[self close:self]; // the last tab takes the pane with it
+		}
+		else
+		{
+			[self notifyStateChange];
+		}
+	};
+
+	if(!tab.isBusy)
+		return close();
+
+	NSAlert* alert = [NSAlert new];
+	alert.messageText     = [NSString stringWithFormat:@"Close the %@ tab?", ((AgentPaneTabItemView*)tab.tabView).label.stringValue];
+	alert.informativeText = @"Its agent is still working and will be stopped.";
+	[alert addButtonWithTitle:@"Close Tab"];
+	[alert addButtonWithTitle:@"Cancel"];
+	[alert beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse response){
+		if(response == NSAlertFirstButtonReturn)
+			close();
+	}];
+}
+
+- (void)showNewTabMenu:(NSButton*)sender
+{
+	NSMenu* menu = [NSMenu new];
+	menu.autoenablesItems = NO;
+	[self addAgentItemsToMenu:menu action:@selector(newTabFromMenuItem:)];
+	[menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSHeight(sender.bounds) + 4) inView:sender];
+}
+
+- (void)newTabFromMenuItem:(NSMenuItem*)sender
+{
+	_wantsFocus = YES;
+	[self addTabForAgent:sender.representedObject select:YES];
+}
+
+// The tab keeps its place; only its agent changes.
+- (void)takeAgentFrom:(NSMenuItem*)sender
+{
+	AgentPaneTab* tab = _selectedTab;
+	AgentPaneAgent* agent = sender.representedObject;
+	if(!tab)
+		return [self addTabForAgent:agent select:YES], (void)0;
+	if(agent == tab.agent)
+		return;
+
+	void(^change)(void) = ^{
+		[tab stop];
+		tab.command = nil;
+		tab.agent   = agent;
+		_selectedTab = nil;
+		[self selectTab:tab];
+	};
+	if(!tab.isBusy)
+		return change();
+
+	NSAlert* alert = [NSAlert new];
+	alert.messageText     = [NSString stringWithFormat:@"Replace %@ with %@ in this tab?", tab.agent.title, agent.title];
+	alert.informativeText = @"The agent in this tab is stopped. To keep it, open a new tab with + instead.";
+	[alert addButtonWithTitle:@"Replace"];
+	[alert addButtonWithTitle:@"Cancel"];
+	[alert beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse response){
+		if(response == NSAlertFirstButtonReturn)
+			change();
+		else
+			[self rebuildMenu];
+	}];
+}
+
+- (void)restartCurrentSession:(id)sender
+{
+	AgentPaneTab* tab = _selectedTab;
+	if(!tab)
+		return;
+
+	void(^restart)(void) = ^{
+		[tab stop];
+		tab.command = nil;
+		_selectedTab = nil;
+		[self selectTab:tab];
+	};
+	if(!tab.isBusy && !tab.chat)
+		return restart();
+
+	NSAlert* alert = [NSAlert new];
+	alert.messageText     = [NSString stringWithFormat:@"Restart %@ in this tab?", tab.agent.title];
+	alert.informativeText = tab.chat ? @"The conversation is cleared." : @"The agent is stopped and started again.";
+	[alert addButtonWithTitle:@"Restart"];
+	[alert addButtonWithTitle:@"Cancel"];
+	[alert beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse response){
+		if(response == NSAlertFirstButtonReturn)
+			restart();
+	}];
 }
 
 // ========
 // = Menu =
 // ========
 
-- (NSMenuItem*)addItemForAgent:(AgentPaneAgent*)agent title:(NSString*)title enabled:(BOOL)enabled toMenu:(NSMenu*)menu
+- (void)addAgentItemsToMenu:(NSMenu*)menu action:(SEL)action
 {
-	NSMenuItem* item = [menu addItemWithTitle:title action:@selector(takeAgentFrom:) keyEquivalent:@""];
-	item.target            = self;
-	item.representedObject = agent;
-	item.enabled           = enabled;
-	if(_sessions[agent.identifier].isLive)
+	[menu addItem:[NSMenuItem sectionHeaderWithTitle:@"Your account"]];
+	for(AgentPaneAgent* agent in AgentPaneAgent.terminalAgents)
 	{
-		NSImage* dot = [NSImage imageWithSystemSymbolName:@"circle.fill" accessibilityDescription:@"Running"];
-		item.image = [dot imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:6 weight:NSFontWeightRegular]];
-		item.toolTip = @"Running";
+		BOOL available = [self isAvailable:agent];
+		NSString* title = available || !_installed ? agent.title : [NSString stringWithFormat:@"%@ (not installed)", agent.title];
+		NSMenuItem* item = [menu addItemWithTitle:title action:action keyEquivalent:@""];
+		item.target = self;
+		item.representedObject = agent;
+		item.enabled = available;
 	}
-	return item;
+
+	[menu addItem:[NSMenuItem sectionHeaderWithTitle:@"In TextMate"]];
+	AgentPaneAgent* anthropic = AgentPaneAgent.anthropicAgent;
+	NSMenuItem* anthropicItem = [menu addItemWithTitle:anthropic.title action:action keyEquivalent:@""];
+	anthropicItem.target = self;
+	anthropicItem.representedObject = anthropic;
+	anthropicItem.toolTip = @"Chat with Claude through the Anthropic API, billed to your API key";
+
+	AgentPaneAgent* acp = AgentPaneAgent.acpAgent;
+	NSMenuItem* acpItem = [menu addItemWithTitle:acp.command.length ? acp.title : @"ACP agent (set its command in Settings)" action:action keyEquivalent:@""];
+	acpItem.target = self;
+	acpItem.representedObject = acp;
+	acpItem.enabled = [self isAvailable:acp];
+	acpItem.toolTip = acp.command;
 }
 
 - (void)rebuildMenu
 {
 	[_agentPopUp removeAllItems];
 	NSMenu* menu = _agentPopUp.menu;
+	[self addAgentItemsToMenu:menu action:@selector(takeAgentFrom:)];
 
-	[menu addItem:[NSMenuItem sectionHeaderWithTitle:@"Your account"]];
-	for(AgentPaneAgent* agent in AgentPaneAgent.terminalAgents)
-	{
-		BOOL available = [self isAvailable:agent];
-		[self addItemForAgent:agent title:available || !_installed ? agent.title : [NSString stringWithFormat:@"%@ (not installed)", agent.title] enabled:available toMenu:menu];
-	}
-
-	[menu addItem:[NSMenuItem sectionHeaderWithTitle:@"In TextMate"]];
-	AgentPaneAgent* anthropic = AgentPaneAgent.anthropicAgent;
-	[self addItemForAgent:anthropic title:anthropic.title enabled:YES toMenu:menu].toolTip = @"Chat with Claude through the Anthropic API, billed to your API key";
-	AgentPaneAgent* acp = AgentPaneAgent.acpAgent;
-	[self addItemForAgent:acp title:acp.command.length ? acp.title : @"ACP agent (set its command in Settings)" enabled:[self isAvailable:acp] toMenu:menu];
-
-	if(_agent && _sessions[_agent.identifier].isLive)
+	if(_selectedTab.hasSession)
 	{
 		[menu addItem:[NSMenuItem separatorItem]];
-		NSMenuItem* endItem = [menu addItemWithTitle:[NSString stringWithFormat:@"End %@ Session", _agent.title] action:@selector(endCurrentSession:) keyEquivalent:@""];
-		endItem.target = self;
+		NSMenuItem* restartItem = [menu addItemWithTitle:[NSString stringWithFormat:@"Restart %@", _selectedTab.agent.title] action:@selector(restartCurrentSession:) keyEquivalent:@""];
+		restartItem.target = self;
 	}
 
-	NSInteger index = _agent ? [_agentPopUp indexOfItemWithRepresentedObject:_agent] : -1;
+	NSInteger index = _selectedTab ? [_agentPopUp indexOfItemWithRepresentedObject:_selectedTab.agent] : -1;
 	if(index != -1)
 		[_agentPopUp selectItemAtIndex:index];
+	_agentPopUp.enabled = _tabs.count != 0;
 }
 
-- (void)takeAgentFrom:(NSMenuItem*)sender
-{
-	[self selectAgent:sender.representedObject];
-}
-
-- (void)endCurrentSession:(id)sender
-{
-	AgentPaneAgent* agent = _agent;
-	AgentPaneSession* session = _sessions[agent.identifier];
-	if(!session)
-		return;
-
-	BOOL busy = session.terminal ? session.terminal.isRunning : session.chat.isBusy;
-	void(^end)(void) = ^{
-		[session stop];
-		[_sessions removeObjectForKey:agent.identifier];
-		_shownView = nil;
-		_agent     = nil;
-		[self selectAgent:agent]; // a fresh session
-	};
-	if(!busy && !session.chat)
-		return end();
-
-	NSAlert* alert = [NSAlert new];
-	alert.messageText     = [NSString stringWithFormat:@"End the %@ session?", agent.title];
-	alert.informativeText = session.chat ? @"The conversation is cleared and a new session starts." : @"The agent is stopped and a new session starts.";
-	[alert addButtonWithTitle:@"End Session"];
-	[alert addButtonWithTitle:@"Cancel"];
-	[alert beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse response){
-		if(response == NSAlertFirstButtonReturn)
-			end();
-		else
-			[self rebuildMenu];
-	}];
-}
-
-// ============
-// = Sessions =
-// ============
-
-- (void)selectAgent:(AgentPaneAgent*)agent
-{
-	if(agent == _agent && _shownView)
-		return [self rebuildMenu];
-
-	_agent = agent;
-	if(!agent)
-	{
-		[self rebuildMenu];
-		return [self show:[self placeholderView]];
-	}
-	[NSUserDefaults.standardUserDefaults setObject:agent.identifier forKey:kUserDefaultsAgentPaneAgentKey];
-
-	AgentPaneSession* session = _sessions[agent.identifier];
-	if(session && session.command && ![session.command isEqualToString:agent.command ?: @""])
-	{
-		[session stop]; // the ACP command changed in Settings
-		[_sessions removeObjectForKey:agent.identifier];
-		session = nil;
-	}
-	if(!session)
-		session = [self startSessionForAgent:agent];
-
-	[self show:session ? session.view : [self missingKeyView]];
-	[self rebuildMenu];
-	if(self.agentChangeHandler)
-		self.agentChangeHandler(agent.identifier);
-	if(_wantsFocus || self.view.window.firstResponder == self.view.window || [self focusIsInPane])
-		[self focusAgent];
-}
-
-// Nil when the agent cannot start yet (Claude through the API without a key).
-- (AgentPaneSession*)startSessionForAgent:(AgentPaneAgent*)agent
-{
-	AgentPaneSession* session = [AgentPaneSession new];
-	session.command = agent.command ?: @"";
-
-	if(agent.kind == AgentPaneAgentKindTerminal)
-	{
-		NSDictionary* environment = self.environmentProvider ? self.environmentProvider(agent.identifier) : @{ };
-		NSString* directory = _context.workspaceFolders.firstObject ?: NSHomeDirectory();
-		session.terminal = [[AgentTerminalView alloc] initWithCommand:agent.command directory:directory environment:environment ?: @{ }];
-		session.view     = session.terminal;
-	}
-	else
-	{
-		if(agent.kind == AgentPaneAgentKindAnthropic && !AgentKeychainAnthropicAPIKey() && !NSProcessInfo.processInfo.environment[@"ANTHROPIC_API_KEY"].length)
-			return nil;
-		id <AgentSession> agentSession = agent.kind == AgentPaneAgentKindAnthropic ? [[AnthropicAgent alloc] initWithContext:_context] : [[AcpClient alloc] initWithCommand:agent.command context:_context];
-		session.chat = [[AgentChatViewController alloc] initWithSession:agentSession context:_context];
-		session.view = session.chat.view;
-	}
-	_sessions[agent.identifier] = session;
-	return session;
-}
+// ==========
+// = Views  =
+// ==========
 
 - (BOOL)focusIsInPane
 {
@@ -398,15 +654,11 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 	return [responder isKindOfClass:[NSView class]] && [(NSView*)responder isDescendantOf:self.view];
 }
 
-// Every session view stays in the pane; only the current one is visible.
+// Every session view stays in the pane; only the selected tab's is visible.
 // Removing a WKWebView from its window lets WebKit suspend it, which would
-// stall a terminal agent working in the background.
-- (void)show:(NSView*)view
+// stall a terminal agent working in a background tab.
+- (void)showView:(NSView*)view
 {
-	if(_shownView == view && !view.hidden)
-		return;
-	BOOL hadFocus = [self focusIsInPane];
-
 	if(view && view.superview != _body)
 	{
 		view.translatesAutoresizingMaskIntoConstraints = NO;
@@ -419,27 +671,26 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 		]];
 	}
 
-	NSMutableSet* sessionViews = [NSMutableSet set];
-	for(AgentPaneSession* session in _sessions.allValues)
-		[sessionViews addObject:session.view];
+	NSMutableSet* tabViews = [NSMutableSet set];
+	for(AgentPaneTab* tab in _tabs)
+	{
+		if(tab.view)
+			[tabViews addObject:tab.view];
+	}
 	for(NSView* subview in [_body.subviews copy])
 	{
 		if(subview == view)
 			subview.hidden = NO;
-		else if([sessionViews containsObject:subview])
+		else if([tabViews containsObject:subview])
 			subview.hidden = YES;
 		else
-			[subview removeFromSuperview]; // placeholder and message views
+			[subview removeFromSuperview]; // the placeholder
 	}
-
-	_shownView = view;
-	if(hadFocus)
-		_wantsFocus = YES;
 }
 
 - (NSView*)placeholderView
 {
-	return [self messageViewWithText:@"No agent found. Install Claude Code (claude), Gemini CLI (gemini) or Codex (codex) and sign in once from a terminal, or pick Claude (API key) above." buttonTitle:nil action:NULL];
+	return [self messageViewWithText:@"No agent found. Install Claude Code (claude), Gemini CLI (gemini) or Codex (codex) and sign in once from a terminal, or open a tab with + and pick Claude (API key)." buttonTitle:nil action:NULL];
 }
 
 - (NSView*)missingKeyView
@@ -484,12 +735,19 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 	[super viewDidAppear];
 	if(!_installed)
 		return;
-	AgentPaneAgent* agent = _agent;
-	if(agent && (!_sessions[agent.identifier] || agent.kind == AgentPaneAgentKindACP))
+	if(!_tabs.count) // the last tab was closed, which hid the pane
 	{
-		_shownView = nil;
-		_agent     = nil;
-		[self selectAgent:agent];
+		if(AgentPaneAgent* agent = [self defaultAgent])
+		{
+			_wantsFocus = YES;
+			[self addTabForAgent:agent select:YES];
+		}
+		return;
+	}
+	if(AgentPaneTab* tab = _selectedTab; tab && (!tab.hasSession || tab.agent.kind == AgentPaneAgentKindACP))
+	{
+		_selectedTab = nil;
+		[self selectTab:tab];
 	}
 	else
 	{
@@ -500,16 +758,15 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 - (void)focusAgent
 {
 	_wantsFocus = YES;
-	AgentPaneSession* session = _sessions[_agent.identifier];
-	if(session.terminal)
+	if(_selectedTab.terminal)
 	{
 		_wantsFocus = NO;
-		[session.terminal focus];
+		[_selectedTab.terminal focus];
 	}
-	else if(session.chat)
+	else if(_selectedTab.chat)
 	{
 		_wantsFocus = NO;
-		[session.chat focusInput];
+		[_selectedTab.chat focusInput];
 	}
 }
 
@@ -521,11 +778,9 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 
 - (void)shutdown
 {
-	for(AgentPaneSession* session in _sessions.allValues)
-		[session stop];
-	[_sessions removeAllObjects];
-	[_shownView removeFromSuperview];
-	_shownView = nil;
-	_agent     = nil;
+	for(AgentPaneTab* tab in _tabs)
+		[tab stop];
+	[_tabs removeAllObjects];
+	_selectedTab = nil;
 }
 @end
