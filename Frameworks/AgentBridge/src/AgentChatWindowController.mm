@@ -1,10 +1,10 @@
 #import "AgentChatWindowController.h"
 #import "AgentEditorContext.h"
-#import "AcpClient.h"
+#import "AgentSession.h"
 
-@interface AgentChatWindowController () <AcpClientDelegate, NSWindowDelegate, NSTextFieldDelegate>
+@interface AgentChatWindowController () <AgentSessionDelegate, NSWindowDelegate, NSTextFieldDelegate>
 {
-	AcpClient* _client;
+	id <AgentSession> _client;
 	AgentEditorContext* _context;
 	BOOL _lastWasThought;
 	BOOL _atLineStart;
@@ -17,17 +17,17 @@
 @end
 
 @implementation AgentChatWindowController
-- (instancetype)initWithCommand:(NSString*)command context:(AgentEditorContext*)context
+- (instancetype)initWithSession:(id <AgentSession>)session context:(AgentEditorContext*)context
 {
 	NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 520, 640) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
 	if(self = [super initWithWindow:window])
 	{
 		_context     = context;
 		_atLineStart = YES;
-		_client      = [[AcpClient alloc] initWithCommand:command context:context];
+		_client      = session;
 		_client.delegate = self;
 
-		window.title              = [NSString stringWithFormat:@"Agent — %@", context.workspaceFolders.firstObject.lastPathComponent ?: @"TextMate"];
+		window.title              = [NSString stringWithFormat:@"%@ — %@", session.agentName, context.workspaceFolders.firstObject.lastPathComponent ?: @"TextMate"];
 		window.releasedWhenClosed = NO;
 		window.delegate           = self;
 		window.contentMinSize     = NSMakeSize(360, 300);
@@ -147,7 +147,7 @@
 
 - (void)sendOrStop:(id)sender
 {
-	if(_client.state == AcpClientStatePrompting)
+	if(_client.state == AgentSessionStatePrompting)
 		[_client cancelTurn];
 	else
 		[self send:sender];
@@ -156,7 +156,7 @@
 - (void)send:(id)sender
 {
 	NSString* text = [self.input.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-	if(!text.length || _client.state == AcpClientStatePrompting || _client.state == AcpClientStateStarting)
+	if(!text.length || _client.state == AgentSessionStatePrompting || _client.state == AgentSessionStateStarting)
 		return;
 
 	self.input.stringValue = @"";
@@ -166,36 +166,36 @@
 
 - (void)updateStatus
 {
-	BOOL busy = _client.state == AcpClientStatePrompting;
+	BOOL busy = _client.state == AgentSessionStatePrompting;
 	self.sendButton.title   = busy ? @"Stop" : @"Send";
-	self.sendButton.enabled = _client.state != AcpClientStateStarting;
-	self.input.enabled      = !busy && _client.state != AcpClientStateStarting;
+	self.sendButton.enabled = _client.state != AgentSessionStateStarting;
+	self.input.enabled      = !busy && _client.state != AgentSessionStateStarting;
 
 	switch(_client.state)
 	{
-		case AcpClientStateIdle:      self.status.stringValue = @"Not started"; break;
-		case AcpClientStateStarting:  self.status.stringValue = @"Starting agent…"; break;
-		case AcpClientStateReady:     self.status.stringValue = [NSString stringWithFormat:@"%@ ready", _client.agentName]; break;
-		case AcpClientStatePrompting: self.status.stringValue = [NSString stringWithFormat:@"%@ is working…", _client.agentName]; break;
+		case AgentSessionStateIdle:      self.status.stringValue = @"Not started"; break;
+		case AgentSessionStateStarting:  self.status.stringValue = @"Starting agent…"; break;
+		case AgentSessionStateReady:     self.status.stringValue = [NSString stringWithFormat:@"%@ ready", _client.agentName]; break;
+		case AgentSessionStatePrompting: self.status.stringValue = [NSString stringWithFormat:@"%@ is working…", _client.agentName]; break;
 	}
 	if(self.input.enabled && self.window.isKeyWindow)
 		[self.window makeFirstResponder:self.input];
 }
 
 // ======================
-// = AcpClientDelegate  =
+// = AgentSessionDelegate  =
 // ======================
 
-- (void)acpClient:(AcpClient*)client didChangeState:(AcpClientState)state
+- (void)agentSession:(id <AgentSession>)session didChangeState:(AgentSessionState)state
 {
 	// A permission sheet left over from a turn that ended or was cancelled
 	// has already been answered with "cancelled".
-	if(state != AcpClientStatePrompting && self.window.attachedSheet)
+	if(state != AgentSessionStatePrompting && self.window.attachedSheet)
 		[self.window endSheet:self.window.attachedSheet returnCode:NSModalResponseCancel];
 	[self updateStatus];
 }
 
-- (void)acpClient:(AcpClient*)client didReceiveText:(NSString*)text isThought:(BOOL)isThought
+- (void)agentSession:(id <AgentSession>)session didReceiveText:(NSString*)text isThought:(BOOL)isThought
 {
 	if(isThought != _lastWasThought && !_atLineStart)
 		[self append:@"\n" attributes:[self bodyAttributes]];
@@ -203,18 +203,18 @@
 	[self append:text attributes:isThought ? [self thoughtAttributes] : [self bodyAttributes]];
 }
 
-- (void)acpClient:(AcpClient*)client didStartToolCall:(NSString*)title kind:(NSString*)kind
+- (void)agentSession:(id <AgentSession>)session didStartToolCall:(NSString*)title kind:(NSString*)kind
 {
 	[self appendBlock:[NSString stringWithFormat:@"▸ %@", title] attributes:[self metaAttributes]];
 }
 
-- (void)acpClient:(AcpClient*)client toolCall:(NSString*)title didFinishWithStatus:(NSString*)status
+- (void)agentSession:(id <AgentSession>)session toolCall:(NSString*)title didFinishWithStatus:(NSString*)status
 {
 	if([status isEqualToString:@"failed"])
 		[self appendBlock:[NSString stringWithFormat:@"✗ %@ failed", title] attributes:[self errorAttributes]];
 }
 
-- (void)acpClient:(AcpClient*)client didUpdatePlan:(NSArray<NSDictionary*>*)entries
+- (void)agentSession:(id <AgentSession>)session didUpdatePlan:(NSArray<NSDictionary*>*)entries
 {
 	NSMutableArray* lines = [NSMutableArray arrayWithObject:@"Plan:"];
 	for(NSDictionary* entry in entries)
@@ -226,21 +226,21 @@
 	[self appendBlock:[lines componentsJoinedByString:@"\n"] attributes:[self metaAttributes]];
 }
 
-- (void)acpClient:(AcpClient*)client didFinishTurnWithStopReason:(NSString*)stopReason
+- (void)agentSession:(id <AgentSession>)session didFinishTurnWithStopReason:(NSString*)stopReason
 {
 	if(![stopReason isEqualToString:@"end_turn"])
 		[self appendBlock:[NSString stringWithFormat:@"(turn ended: %@)", [stopReason stringByReplacingOccurrencesOfString:@"_" withString:@" "]] attributes:[self metaAttributes]];
 }
 
-- (void)acpClient:(AcpClient*)client didFailWithMessage:(NSString*)message
+- (void)agentSession:(id <AgentSession>)session didFailWithMessage:(NSString*)message
 {
 	[self appendBlock:message attributes:[self errorAttributes]];
 }
 
-- (void)acpClient:(AcpClient*)client requestPermissionFor:(NSString*)title options:(NSArray<NSDictionary*>*)options completion:(void(^)(NSString* optionId))completion
+- (void)agentSession:(id <AgentSession>)session requestPermissionFor:(NSString*)title options:(NSArray<NSDictionary*>*)options completion:(void(^)(NSString* optionId))completion
 {
 	NSAlert* alert = [NSAlert new];
-	alert.messageText     = [NSString stringWithFormat:@"%@ wants to:", client.agentName];
+	alert.messageText     = [NSString stringWithFormat:@"%@ wants to:", session.agentName];
 	alert.informativeText = title;
 
 	// NSAlert keeps buttons in order; allow options first so Return allows

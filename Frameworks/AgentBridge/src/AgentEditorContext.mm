@@ -201,4 +201,27 @@ namespace
 {
 	return [self openDocumentAtPath:path].isDocumentEdited;
 }
+
+static BOOL IsInsideFolder (NSString* path, NSString* folder)
+{
+	return [path isEqualToString:folder] || [path hasPrefix:[folder hasSuffix:@"/"] ? folder : [folder stringByAppendingString:@"/"]];
+}
+
+- (NSString*)workspacePathForPath:(NSString*)path
+{
+	NSArray<NSString*>* folders = self.workspaceFolders;
+	if(![path isKindOfClass:[NSString class]] || !path.length || !folders.count)
+		return nil;
+	if(!path.isAbsolutePath)
+		path = [folders.firstObject stringByAppendingPathComponent:path];
+
+	NSString* standardized = path.stringByStandardizingPath;
+	NSString* resolved     = standardized.stringByResolvingSymlinksInPath;
+	for(NSString* folder in folders)
+	{
+		if(IsInsideFolder(standardized, folder.stringByStandardizingPath) && IsInsideFolder(resolved, folder.stringByStandardizingPath.stringByResolvingSymlinksInPath))
+			return standardized;
+	}
+	return nil;
+}
 @end

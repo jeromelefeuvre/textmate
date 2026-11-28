@@ -16,7 +16,7 @@ static NSInteger const kProtocolVersion = 1;
 	NSMutableArray<void(^)(void)>* _pendingCancellations; // answer outstanding permission requests on cancel
 	NSMutableSet<AgentDiffReview*>* _reviews;
 }
-@property (nonatomic, readwrite) AcpClientState state;
+@property (nonatomic, readwrite) AgentSessionState state;
 @property (nonatomic, readwrite) NSString* agentName;
 @end
 
@@ -41,17 +41,17 @@ static NSInteger const kProtocolVersion = 1;
 	[self stop];
 }
 
-- (void)setState:(AcpClientState)state
+- (void)setState:(AgentSessionState)state
 {
 	if(_state == state)
 		return;
 	_state = state;
-	[self.delegate acpClient:self didChangeState:state];
+	[self.delegate agentSession:self didChangeState:state];
 }
 
 - (void)fail:(NSString*)message
 {
-	[self.delegate acpClient:self didFailWithMessage:message];
+	[self.delegate agentSession:self didFailWithMessage:message];
 }
 
 // ============
@@ -84,7 +84,7 @@ static NSInteger const kProtocolVersion = 1;
 		return [self fail:[NSString stringWithFormat:@"Could not start “%@”: %@", _command, error.localizedDescription]];
 	}
 
-	self.state = AcpClientStateStarting;
+	self.state = AgentSessionStateStarting;
 	NSDictionary* params = @{
 		@"protocolVersion":    @(kProtocolVersion),
 		@"clientCapabilities": @{ @"fs": @{ @"readTextFile": @YES, @"writeTextFile": @YES }, @"terminal": @NO },
@@ -118,7 +118,7 @@ static NSInteger const kProtocolVersion = 1;
 			return [strongSelf abortStartup:[NSString stringWithFormat:@"The agent did not start a session: %@", message]];
 		}
 		strongSelf->_sessionId = result[@"sessionId"];
-		strongSelf.state = AcpClientStateReady;
+		strongSelf.state = AgentSessionStateReady;
 
 		NSArray* blocks = [strongSelf->_whenReady copy];
 		[strongSelf->_whenReady removeAllObjects];
@@ -140,7 +140,7 @@ static NSInteger const kProtocolVersion = 1;
 	_connection = nil;
 	_sessionId  = nil;
 	[self dismissPendingInteractions];
-	self.state = AcpClientStateIdle;
+	self.state = AgentSessionStateIdle;
 	if(unexpected)
 	{
 		NSString* tail = [stderrTail stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -155,7 +155,7 @@ static NSInteger const kProtocolVersion = 1;
 	[connection terminate];
 	_sessionId = nil;
 	[self dismissPendingInteractions];
-	self.state = AcpClientStateIdle;
+	self.state = AgentSessionStateIdle;
 }
 
 - (void)dismissPendingInteractions
@@ -174,7 +174,7 @@ static NSInteger const kProtocolVersion = 1;
 
 - (void)sendPrompt:(NSString*)text includeSelection:(BOOL)includeSelection
 {
-	if(_state == AcpClientStatePrompting)
+	if(_state == AgentSessionStatePrompting)
 		return;
 
 	NSMutableArray* blocks = [NSMutableArray arrayWithObject:@{ @"type": @"text", @"text": text }];
@@ -190,21 +190,21 @@ static NSInteger const kProtocolVersion = 1;
 		AcpClient* strongSelf = weakSelf;
 		if(!strongSelf || !strongSelf->_sessionId)
 			return;
-		strongSelf.state = AcpClientStatePrompting;
+		strongSelf.state = AgentSessionStatePrompting;
 		[strongSelf->_connection sendRequest:@"session/prompt" params:@{ @"sessionId": strongSelf->_sessionId, @"prompt": blocks } completion:^(id result, NSDictionary* error){
 			AcpClient* strongSelf = weakSelf;
 			if(!strongSelf)
 				return;
-			if(strongSelf->_state == AcpClientStatePrompting)
-				strongSelf.state = AcpClientStateReady;
+			if(strongSelf->_state == AgentSessionStatePrompting)
+				strongSelf.state = AgentSessionStateReady;
 			if(error)
 				[strongSelf fail:error[@"message"] ?: @"The prompt failed"];
 			else
-				[strongSelf.delegate acpClient:strongSelf didFinishTurnWithStopReason:result[@"stopReason"] ?: @"end_turn"];
+				[strongSelf.delegate agentSession:strongSelf didFinishTurnWithStopReason:result[@"stopReason"] ?: @"end_turn"];
 		}];
 	};
 
-	if(_state == AcpClientStateReady)
+	if(_state == AgentSessionStateReady)
 		return send();
 	[_whenReady addObject:send];
 	[self start];
@@ -212,7 +212,7 @@ static NSInteger const kProtocolVersion = 1;
 
 - (void)cancelTurn
 {
-	if(_state != AcpClientStatePrompting || !_sessionId)
+	if(_state != AgentSessionStatePrompting || !_sessionId)
 		return;
 	[self dismissPendingInteractions];
 	[_connection sendNotification:@"session/cancel" params:@{ @"sessionId": _sessionId }];
@@ -239,7 +239,7 @@ static NSString* TextOfContent (id content)
 	if([kind isEqualToString:@"agent_message_chunk"] || [kind isEqualToString:@"agent_thought_chunk"])
 	{
 		if(NSString* text = TextOfContent(update[@"content"]))
-			[self.delegate acpClient:self didReceiveText:text isThought:[kind isEqualToString:@"agent_thought_chunk"]];
+			[self.delegate agentSession:self didReceiveText:text isThought:[kind isEqualToString:@"agent_thought_chunk"]];
 	}
 	else if([kind isEqualToString:@"tool_call"])
 	{
@@ -247,7 +247,7 @@ static NSString* TextOfContent (id content)
 		NSString* title = update[@"title"] ?: @"Tool call";
 		if(toolCallId)
 			_toolCallTitles[toolCallId] = title;
-		[self.delegate acpClient:self didStartToolCall:title kind:update[@"kind"]];
+		[self.delegate agentSession:self didStartToolCall:title kind:update[@"kind"]];
 	}
 	else if([kind isEqualToString:@"tool_call_update"])
 	{
@@ -256,12 +256,12 @@ static NSString* TextOfContent (id content)
 			_toolCallTitles[toolCallId] = title;
 		NSString* status = update[@"status"];
 		if([status isEqualToString:@"completed"] || [status isEqualToString:@"failed"])
-			[self.delegate acpClient:self toolCall:_toolCallTitles[toolCallId] ?: @"Tool call" didFinishWithStatus:status];
+			[self.delegate agentSession:self toolCall:_toolCallTitles[toolCallId] ?: @"Tool call" didFinishWithStatus:status];
 	}
 	else if([kind isEqualToString:@"plan"])
 	{
 		if([update[@"entries"] isKindOfClass:[NSArray class]])
-			[self.delegate acpClient:self didUpdatePlan:update[@"entries"]];
+			[self.delegate agentSession:self didUpdatePlan:update[@"entries"]];
 	}
 }
 
@@ -298,31 +298,17 @@ static NSString* TextOfContent (id content)
 	[_pendingCancellations addObject:cancel];
 
 	__weak AcpClient* weakSelf = self;
-	[self.delegate acpClient:self requestPermissionFor:title options:options completion:^(NSString* optionId){
+	[self.delegate agentSession:self requestPermissionFor:title options:options completion:^(NSString* optionId){
 		if(AcpClient* strongSelf = weakSelf)
 			[strongSelf->_pendingCancellations removeObject:cancel];
 		answer(optionId);
 	}];
 }
 
-- (BOOL)isAllowedPath:(NSString*)path
-{
-	if(![path isKindOfClass:[NSString class]] || !path.isAbsolutePath)
-		return NO;
-	NSString* standardized = path.stringByStandardizingPath;
-	for(NSString* folder in _context.workspaceFolders)
-	{
-		NSString* root = folder.stringByStandardizingPath;
-		if([standardized isEqualToString:root] || [standardized hasPrefix:[root stringByAppendingString:@"/"]])
-			return YES;
-	}
-	return NO;
-}
-
 - (void)readTextFile:(NSDictionary*)params respond:(AcpResponseHandler)respond
 {
-	NSString* path = params[@"path"];
-	if(![self isAllowedPath:path])
+	NSString* path = [params[@"path"] isKindOfClass:[NSString class]] && [params[@"path"] isAbsolutePath] ? [_context workspacePathForPath:params[@"path"]] : nil;
+	if(!path)
 		return respond(nil, @{ @"code": @(-32602), @"message": @"TextMate only serves files inside the project folder" });
 
 	NSString* contents = [_context contentsOfFileAtPath:path];
@@ -344,9 +330,9 @@ static NSString* TextOfContent (id content)
 
 - (void)writeTextFile:(NSDictionary*)params respond:(AcpResponseHandler)respond
 {
-	NSString* path     = params[@"path"];
+	NSString* path     = [params[@"path"] isKindOfClass:[NSString class]] && [params[@"path"] isAbsolutePath] ? [_context workspacePathForPath:params[@"path"]] : nil;
 	NSString* proposed = params[@"content"];
-	if(![self isAllowedPath:path] || ![proposed isKindOfClass:[NSString class]])
+	if(!path || ![proposed isKindOfClass:[NSString class]])
 		return respond(nil, @{ @"code": @(-32602), @"message": @"TextMate only writes files inside the project folder" });
 
 	NSString* original = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] ?: @"";

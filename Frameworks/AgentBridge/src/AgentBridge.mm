@@ -2,8 +2,11 @@
 #import "AgentEditorContext.h"
 #import "ClaudeIDEServer.h"
 #import "AgentChatWindowController.h"
+#import "AcpClient.h"
+#import "AnthropicAgent.h"
 #import <DocumentWindow/DocumentWindowController.h>
 #import <Preferences/Keys.h>
+#import <Preferences/AgentKeychain.h>
 
 static void* kKVOContext = &kKVOContext;
 
@@ -11,6 +14,7 @@ static void* kKVOContext = &kKVOContext;
 @property (nonatomic) AgentEditorContext* context;
 @property (nonatomic) ClaudeIDEServer* claudeServer;
 @property (nonatomic) AgentChatWindowController* chat;
+@property (nonatomic) NSString* chatBackend; // the setting the chat was created with
 @end
 
 @implementation AgentBridgeWindow
@@ -115,22 +119,45 @@ static void* kKVOContext = &kKVOContext;
 	if(!window)
 		return;
 
-	NSString* command = [[NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsAgentCommandKey] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-	if(!command.length)
+	NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
+	NSString* backend = [[defaults stringForKey:kUserDefaultsAgentChatBackendKey] isEqualToString:kAgentChatBackendACP] ? kAgentChatBackendACP : kAgentChatBackendAnthropic;
+	if(window.chat && ![window.chatBackend isEqualToString:backend])
 	{
-		NSAlert* alert = [NSAlert new];
-		alert.messageText     = @"No agent configured";
-		alert.informativeText = @"Set the command that starts an ACP agent in Settings → Agents.";
-		[alert addButtonWithTitle:@"Open Settings"];
-		[alert addButtonWithTitle:@"Cancel"];
-		if([alert runModal] == NSAlertFirstButtonReturn)
-			[NSApp sendAction:NSSelectorFromString(@"showPreferences:") to:nil from:self];
-		return;
+		[window.chat shutdown];
+		window.chat = nil;
 	}
 
 	if(!window.chat)
-		window.chat = [[AgentChatWindowController alloc] initWithCommand:command context:window.context];
+	{
+		id <AgentSession> session;
+		if([backend isEqualToString:kAgentChatBackendACP])
+		{
+			NSString* command = [[defaults stringForKey:kUserDefaultsAgentCommandKey] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+			if(!command.length)
+				return [self showSettingsAlert:@"No agent configured" informativeText:@"Set the command that starts an ACP agent in Settings → Agents."];
+			session = [[AcpClient alloc] initWithCommand:command context:window.context];
+		}
+		else
+		{
+			if(!AgentKeychainAnthropicAPIKey() && !NSProcessInfo.processInfo.environment[@"ANTHROPIC_API_KEY"].length)
+				return [self showSettingsAlert:@"No Anthropic API key" informativeText:@"Add your Anthropic API key in Settings → Agents. It is stored in your keychain."];
+			session = [[AnthropicAgent alloc] initWithContext:window.context];
+		}
+		window.chat        = [[AgentChatWindowController alloc] initWithSession:session context:window.context];
+		window.chatBackend = backend;
+	}
 	[window.chat showWindow:self];
+}
+
+- (void)showSettingsAlert:(NSString*)messageText informativeText:(NSString*)informativeText
+{
+	NSAlert* alert = [NSAlert new];
+	alert.messageText     = messageText;
+	alert.informativeText = informativeText;
+	[alert addButtonWithTitle:@"Open Settings"];
+	[alert addButtonWithTitle:@"Cancel"];
+	if([alert runModal] == NSAlertFirstButtonReturn)
+		[NSApp sendAction:NSSelectorFromString(@"showPreferences:") to:nil from:self];
 }
 
 - (void)observeValueForKeyPath:(NSString*)keyPath ofObject:(id)object change:(NSDictionary*)change context:(void*)context
