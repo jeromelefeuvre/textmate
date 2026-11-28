@@ -5,6 +5,9 @@
 // terminal with their own interface and their own sign-in; TextMate only
 // hosts them. Claude through the Anthropic API and ACP agents use the chat
 // view, driven by an AgentSession.
+//
+// Each agent keeps its own session: picking another agent hides the current
+// one without stopping it. Sessions end with the window, or from the picker.
 
 @class AgentEditorContext;
 
@@ -16,6 +19,12 @@
 @property (nonatomic, copy) NSDictionary<NSString*, NSString*>*(^environmentProvider)(NSString* agentIdentifier);
 @property (nonatomic, copy) void(^closeHandler)(void);
 
+// The agent to show first, when available (the window's remembered choice).
+@property (nonatomic, copy) NSString* preferredAgentIdentifier;
+@property (nonatomic, readonly) NSString* agentIdentifier;
+// Called when the user picks another agent.
+@property (nonatomic, copy) void(^agentChangeHandler)(NSString* agentIdentifier);
+
 - (void)focusAgent;
-- (void)shutdown; // stops the agent
+- (void)shutdown; // stops every agent session of the pane
 @end

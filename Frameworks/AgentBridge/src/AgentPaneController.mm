@@ -118,14 +118,37 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 // = Pane =
 // ========
 
+// One running agent and the view showing it. A pane keeps one per agent, so
+// switching agents in the picker leaves the others running.
+@interface AgentPaneSession : NSObject
+@property (nonatomic) NSString* command;          // what was started; an ACP session is replaced when Settings change it
+@property (nonatomic) NSView* view;
+@property (nonatomic) AgentTerminalView* terminal; // terminal agents
+@property (nonatomic) AgentChatViewController* chat; // chat agents
+@end
+
+@implementation AgentPaneSession
+- (BOOL)isLive
+{
+	return _terminal ? _terminal.isRunning : _chat != nil;
+}
+
+- (void)stop
+{
+	[_terminal terminate];
+	[_chat shutdown];
+	[_view removeFromSuperview];
+}
+@end
+
 @interface AgentPaneController ()
 {
 	AgentEditorContext* _context;
 	NSPopUpButton* _agentPopUp;
 	NSView* _body;
-	NSView* _agentView;
-	AgentChatViewController* _chat; // when _agentView is a chat
+	NSView* _shownView;
 	AgentPaneAgent* _agent;
+	NSMutableDictionary<NSString*, AgentPaneSession*>* _sessions; // agent identifier -> session
 	NSSet<NSString*>* _installed;
 	BOOL _wantsFocus;
 }
@@ -135,17 +158,20 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 - (instancetype)initWithContext:(AgentEditorContext*)context
 {
 	if(self = [super initWithNibName:nil bundle:nil])
-		_context = context;
+	{
+		_context  = context;
+		_sessions = [NSMutableDictionary dictionary];
+	}
 	return self;
 }
 
 - (void)loadView
 {
 	_agentPopUp = [NSPopUpButton new];
-	_agentPopUp.bordered    = NO;
-	_agentPopUp.font        = [NSFont systemFontOfSize:NSFont.systemFontSize weight:NSFontWeightMedium];
+	_agentPopUp.bordered         = NO;
+	_agentPopUp.font             = [NSFont systemFontOfSize:NSFont.systemFontSize weight:NSFontWeightMedium];
 	_agentPopUp.autoenablesItems = NO;
-	_agentPopUp.toolTip     = @"Agent";
+	_agentPopUp.toolTip          = @"Agent";
 
 	NSButton* closeButton = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:@"Close agent pane"] target:self action:@selector(close:)];
 	closeButton.bordered = NO;
@@ -175,8 +201,13 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 		_installed = installed;
 		[self rebuildMenu];
 		if(!_agent)
-			[self startAgent:[self initialAgent]];
+			[self selectAgent:[self initialAgent]];
 	});
+}
+
+- (NSString*)agentIdentifier
+{
+	return _agent.identifier;
 }
 
 - (NSArray<AgentPaneAgent*>*)allAgents
@@ -195,13 +226,18 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 	return NO;
 }
 
+// The window's remembered agent, then the last one used anywhere, then the
+// first installed command-line agent.
 - (AgentPaneAgent*)initialAgent
 {
-	NSString* saved = [NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsAgentPaneAgentKey];
-	for(AgentPaneAgent* agent in [self allAgents])
+	NSArray* candidates = @[ self.preferredAgentIdentifier ?: @"", [NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsAgentPaneAgentKey] ?: @"" ];
+	for(NSString* identifier in candidates)
 	{
-		if([agent.identifier isEqualToString:saved] && [self isAvailable:agent])
-			return agent;
+		for(AgentPaneAgent* agent in [self allAgents])
+		{
+			if([agent.identifier isEqualToString:identifier] && [self isAvailable:agent])
+				return agent;
+		}
 	}
 	for(AgentPaneAgent* agent in AgentPaneAgent.terminalAgents)
 	{
@@ -209,6 +245,25 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 			return agent;
 	}
 	return nil;
+}
+
+// ========
+// = Menu =
+// ========
+
+- (NSMenuItem*)addItemForAgent:(AgentPaneAgent*)agent title:(NSString*)title enabled:(BOOL)enabled toMenu:(NSMenu*)menu
+{
+	NSMenuItem* item = [menu addItemWithTitle:title action:@selector(takeAgentFrom:) keyEquivalent:@""];
+	item.target            = self;
+	item.representedObject = agent;
+	item.enabled           = enabled;
+	if(_sessions[agent.identifier].isLive)
+	{
+		NSImage* dot = [NSImage imageWithSystemSymbolName:@"circle.fill" accessibilityDescription:@"Running"];
+		item.image = [dot imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:6 weight:NSFontWeightRegular]];
+		item.toolTip = @"Running";
+	}
+	return item;
 }
 
 - (void)rebuildMenu
@@ -220,30 +275,20 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 	for(AgentPaneAgent* agent in AgentPaneAgent.terminalAgents)
 	{
 		BOOL available = [self isAvailable:agent];
-		NSMenuItem* item = [menu addItemWithTitle:available || !_installed ? agent.title : [NSString stringWithFormat:@"%@ (not installed)", agent.title] action:NULL keyEquivalent:@""];
-		item.representedObject = agent;
-		item.enabled = available;
+		[self addItemForAgent:agent title:available || !_installed ? agent.title : [NSString stringWithFormat:@"%@ (not installed)", agent.title] enabled:available toMenu:menu];
 	}
 
 	[menu addItem:[NSMenuItem sectionHeaderWithTitle:@"In TextMate"]];
 	AgentPaneAgent* anthropic = AgentPaneAgent.anthropicAgent;
-	NSMenuItem* anthropicItem = [menu addItemWithTitle:anthropic.title action:NULL keyEquivalent:@""];
-	anthropicItem.representedObject = anthropic;
-	anthropicItem.toolTip = @"Chat with Claude through the Anthropic API, billed to your API key";
-
+	[self addItemForAgent:anthropic title:anthropic.title enabled:YES toMenu:menu].toolTip = @"Chat with Claude through the Anthropic API, billed to your API key";
 	AgentPaneAgent* acp = AgentPaneAgent.acpAgent;
-	NSMenuItem* acpItem = [menu addItemWithTitle:acp.command.length ? acp.title : @"ACP agent (set its command in Settings)" action:NULL keyEquivalent:@""];
-	acpItem.representedObject = acp;
-	acpItem.enabled = [self isAvailable:acp];
-	acpItem.toolTip = acp.command;
+	[self addItemForAgent:acp title:acp.command.length ? acp.title : @"ACP agent (set its command in Settings)" enabled:[self isAvailable:acp] toMenu:menu];
 
-	for(NSMenuItem* item in menu.itemArray)
+	if(_agent && _sessions[_agent.identifier].isLive)
 	{
-		if(item.representedObject)
-		{
-			item.target = self;
-			item.action = @selector(takeAgentFrom:);
-		}
+		[menu addItem:[NSMenuItem separatorItem]];
+		NSMenuItem* endItem = [menu addItemWithTitle:[NSString stringWithFormat:@"End %@ Session", _agent.title] action:@selector(endCurrentSession:) keyEquivalent:@""];
+		endItem.target = self;
 	}
 
 	NSInteger index = _agent ? [_agentPopUp indexOfItemWithRepresentedObject:_agent] : -1;
@@ -253,62 +298,153 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 
 - (void)takeAgentFrom:(NSMenuItem*)sender
 {
-	AgentPaneAgent* agent = sender.representedObject;
-	if(agent == _agent)
-		return;
-
-	BOOL running = [_agentView isKindOfClass:[AgentTerminalView class]] ? [(AgentTerminalView*)_agentView isRunning] : _chat.isBusy;
-	if(running)
-	{
-		NSAlert* alert = [NSAlert new];
-		alert.messageText     = [NSString stringWithFormat:@"Stop %@ and start %@?", _agent.title, agent.title];
-		alert.informativeText = @"The current session ends.";
-		[alert addButtonWithTitle:@"Switch"];
-		[alert addButtonWithTitle:@"Cancel"];
-		[alert beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse response){
-			if(response == NSAlertFirstButtonReturn)
-				[self startAgent:agent];
-			else
-				[self rebuildMenu];
-		}];
-		return;
-	}
-	[self startAgent:agent];
+	[self selectAgent:sender.representedObject];
 }
 
-- (void)startAgent:(AgentPaneAgent*)agent
+- (void)endCurrentSession:(id)sender
 {
-	[self stopAgent];
+	AgentPaneAgent* agent = _agent;
+	AgentPaneSession* session = _sessions[agent.identifier];
+	if(!session)
+		return;
+
+	BOOL busy = session.terminal ? session.terminal.isRunning : session.chat.isBusy;
+	void(^end)(void) = ^{
+		[session stop];
+		[_sessions removeObjectForKey:agent.identifier];
+		_shownView = nil;
+		_agent     = nil;
+		[self selectAgent:agent]; // a fresh session
+	};
+	if(!busy && !session.chat)
+		return end();
+
+	NSAlert* alert = [NSAlert new];
+	alert.messageText     = [NSString stringWithFormat:@"End the %@ session?", agent.title];
+	alert.informativeText = session.chat ? @"The conversation is cleared and a new session starts." : @"The agent is stopped and a new session starts.";
+	[alert addButtonWithTitle:@"End Session"];
+	[alert addButtonWithTitle:@"Cancel"];
+	[alert beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse response){
+		if(response == NSAlertFirstButtonReturn)
+			end();
+		else
+			[self rebuildMenu];
+	}];
+}
+
+// ============
+// = Sessions =
+// ============
+
+- (void)selectAgent:(AgentPaneAgent*)agent
+{
+	if(agent == _agent && _shownView)
+		return [self rebuildMenu];
+
 	_agent = agent;
-	[self rebuildMenu];
-
 	if(!agent)
-		return [self showAgentView:[self placeholderView]];
-
+	{
+		[self rebuildMenu];
+		return [self show:[self placeholderView]];
+	}
 	[NSUserDefaults.standardUserDefaults setObject:agent.identifier forKey:kUserDefaultsAgentPaneAgentKey];
+
+	AgentPaneSession* session = _sessions[agent.identifier];
+	if(session && session.command && ![session.command isEqualToString:agent.command ?: @""])
+	{
+		[session stop]; // the ACP command changed in Settings
+		[_sessions removeObjectForKey:agent.identifier];
+		session = nil;
+	}
+	if(!session)
+		session = [self startSessionForAgent:agent];
+
+	[self show:session ? session.view : [self missingKeyView]];
+	[self rebuildMenu];
+	if(self.agentChangeHandler)
+		self.agentChangeHandler(agent.identifier);
+	if(_wantsFocus || self.view.window.firstResponder == self.view.window || [self focusIsInPane])
+		[self focusAgent];
+}
+
+// Nil when the agent cannot start yet (Claude through the API without a key).
+- (AgentPaneSession*)startSessionForAgent:(AgentPaneAgent*)agent
+{
+	AgentPaneSession* session = [AgentPaneSession new];
+	session.command = agent.command ?: @"";
+
 	if(agent.kind == AgentPaneAgentKindTerminal)
 	{
 		NSDictionary* environment = self.environmentProvider ? self.environmentProvider(agent.identifier) : @{ };
 		NSString* directory = _context.workspaceFolders.firstObject ?: NSHomeDirectory();
-		[self showAgentView:[[AgentTerminalView alloc] initWithCommand:agent.command directory:directory environment:environment ?: @{ }]];
-	}
-	else if(agent.kind == AgentPaneAgentKindAnthropic && !AgentKeychainAnthropicAPIKey() && !NSProcessInfo.processInfo.environment[@"ANTHROPIC_API_KEY"].length)
-	{
-		[self showAgentView:[self messageViewWithText:@"Add your Anthropic API key in Settings → Agents to chat with Claude here. Usage is billed to that key.\n\nTo use your Claude subscription instead, pick Claude Code above." buttonTitle:@"Open Settings" action:@selector(openSettings:)]];
+		session.terminal = [[AgentTerminalView alloc] initWithCommand:agent.command directory:directory environment:environment ?: @{ }];
+		session.view     = session.terminal;
 	}
 	else
 	{
-		id <AgentSession> session = agent.kind == AgentPaneAgentKindAnthropic ? [[AnthropicAgent alloc] initWithContext:_context] : [[AcpClient alloc] initWithCommand:agent.command context:_context];
-		_chat = [[AgentChatViewController alloc] initWithSession:session context:_context];
-		[self showAgentView:_chat.view];
+		if(agent.kind == AgentPaneAgentKindAnthropic && !AgentKeychainAnthropicAPIKey() && !NSProcessInfo.processInfo.environment[@"ANTHROPIC_API_KEY"].length)
+			return nil;
+		id <AgentSession> agentSession = agent.kind == AgentPaneAgentKindAnthropic ? [[AnthropicAgent alloc] initWithContext:_context] : [[AcpClient alloc] initWithCommand:agent.command context:_context];
+		session.chat = [[AgentChatViewController alloc] initWithSession:agentSession context:_context];
+		session.view = session.chat.view;
 	}
-	if(_wantsFocus || self.view.window.firstResponder == self.view.window)
-		[self focusAgent];
+	_sessions[agent.identifier] = session;
+	return session;
+}
+
+- (BOOL)focusIsInPane
+{
+	NSResponder* responder = self.view.window.firstResponder;
+	return [responder isKindOfClass:[NSView class]] && [(NSView*)responder isDescendantOf:self.view];
+}
+
+// Every session view stays in the pane; only the current one is visible.
+// Removing a WKWebView from its window lets WebKit suspend it, which would
+// stall a terminal agent working in the background.
+- (void)show:(NSView*)view
+{
+	if(_shownView == view && !view.hidden)
+		return;
+	BOOL hadFocus = [self focusIsInPane];
+
+	if(view && view.superview != _body)
+	{
+		view.translatesAutoresizingMaskIntoConstraints = NO;
+		[_body addSubview:view];
+		[NSLayoutConstraint activateConstraints:@[
+			[view.leadingAnchor constraintEqualToAnchor:_body.leadingAnchor],
+			[view.trailingAnchor constraintEqualToAnchor:_body.trailingAnchor],
+			[view.topAnchor constraintEqualToAnchor:_body.topAnchor],
+			[view.bottomAnchor constraintEqualToAnchor:_body.bottomAnchor],
+		]];
+	}
+
+	NSMutableSet* sessionViews = [NSMutableSet set];
+	for(AgentPaneSession* session in _sessions.allValues)
+		[sessionViews addObject:session.view];
+	for(NSView* subview in [_body.subviews copy])
+	{
+		if(subview == view)
+			subview.hidden = NO;
+		else if([sessionViews containsObject:subview])
+			subview.hidden = YES;
+		else
+			[subview removeFromSuperview]; // placeholder and message views
+	}
+
+	_shownView = view;
+	if(hadFocus)
+		_wantsFocus = YES;
 }
 
 - (NSView*)placeholderView
 {
 	return [self messageViewWithText:@"No agent found. Install Claude Code (claude), Gemini CLI (gemini) or Codex (codex) and sign in once from a terminal, or pick Claude (API key) above." buttonTitle:nil action:NULL];
+}
+
+- (NSView*)missingKeyView
+{
+	return [self messageViewWithText:@"Add your Anthropic API key in Settings → Agents to chat with Claude here. Usage is billed to that key.\n\nTo use your Claude subscription instead, pick Claude Code above." buttonTitle:@"Open Settings" action:@selector(openSettings:)];
 }
 
 - (NSView*)messageViewWithText:(NSString*)text buttonTitle:(NSString*)buttonTitle action:(SEL)action
@@ -346,46 +482,34 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 - (void)viewDidAppear
 {
 	[super viewDidAppear];
-	if(_installed)
+	if(!_installed)
+		return;
+	AgentPaneAgent* agent = _agent;
+	if(agent && (!_sessions[agent.identifier] || agent.kind == AgentPaneAgentKindACP))
+	{
+		_shownView = nil;
+		_agent     = nil;
+		[self selectAgent:agent];
+	}
+	else
+	{
 		[self rebuildMenu];
-	if(_agent.kind == AgentPaneAgentKindAnthropic && !_chat)
-		[self startAgent:_agent];
-}
-
-- (void)showAgentView:(NSView*)view
-{
-	[_agentView removeFromSuperview];
-	_agentView = view;
-	view.translatesAutoresizingMaskIntoConstraints = NO;
-	[_body addSubview:view];
-	[NSLayoutConstraint activateConstraints:@[
-		[view.leadingAnchor constraintEqualToAnchor:_body.leadingAnchor],
-		[view.trailingAnchor constraintEqualToAnchor:_body.trailingAnchor],
-		[view.topAnchor constraintEqualToAnchor:_body.topAnchor],
-		[view.bottomAnchor constraintEqualToAnchor:_body.bottomAnchor],
-	]];
-}
-
-- (void)stopAgent
-{
-	if([_agentView isKindOfClass:[AgentTerminalView class]])
-		[(AgentTerminalView*)_agentView terminate];
-	[_chat shutdown];
-	_chat = nil;
+	}
 }
 
 - (void)focusAgent
 {
 	_wantsFocus = YES;
-	if([_agentView isKindOfClass:[AgentTerminalView class]])
+	AgentPaneSession* session = _sessions[_agent.identifier];
+	if(session.terminal)
 	{
 		_wantsFocus = NO;
-		[(AgentTerminalView*)_agentView focus];
+		[session.terminal focus];
 	}
-	else if(_chat)
+	else if(session.chat)
 	{
 		_wantsFocus = NO;
-		[_chat focusInput];
+		[session.chat focusInput];
 	}
 }
 
@@ -397,9 +521,11 @@ static void FindInstalledAgents (void(^completion)(NSSet<NSString*>* commands))
 
 - (void)shutdown
 {
-	[self stopAgent];
-	[_agentView removeFromSuperview];
-	_agentView = nil;
+	for(AgentPaneSession* session in _sessions.allValues)
+		[session stop];
+	[_sessions removeAllObjects];
+	[_shownView removeFromSuperview];
+	_shownView = nil;
 	_agent     = nil;
 }
 @end
