@@ -1,19 +1,31 @@
 #import "AgentChatViewController.h"
 #import "AgentEditorContext.h"
 #import "AgentSession.h"
+#import "AgentDiffReview.h"
+#import "AcpPermissionSupport.h"
+#import "AnthropicSupport.h"
+#import "AcpClient.h"
 
 @interface AgentChatViewController () <AgentSessionDelegate, NSTextFieldDelegate>
 {
 	id <AgentSession> _client;
 	AgentEditorContext* _context;
 	BOOL _lastWasThought;
+	BOOL _lastWasUser;
 	BOOL _atLineStart;
 	NSAlert* _permissionAlert;
+	AgentDiffReview* _permissionReview;
+	NSArray<NSDictionary*>* _configOptions;
+	NSDictionary* _modes;
+	NSDictionary* _models;
+	NSArray<NSDictionary*>* _availableSessions;
 }
 @property (nonatomic) NSTextView* transcript;
 @property (nonatomic) NSTextField* input;
 @property (nonatomic) NSButton* sendButton;
 @property (nonatomic) NSButton* includeSelection;
+@property (nonatomic) NSButton* configurationButton;
+@property (nonatomic) NSButton* historyButton;
 @property (nonatomic) NSTextField* status;
 @end
 
@@ -53,13 +65,17 @@
 	self.sendButton = [NSButton buttonWithTitle:@"Send" target:self action:@selector(sendOrStop:)];
 	self.includeSelection = [NSButton checkboxWithTitle:@"Include selection" target:nil action:nil];
 	self.includeSelection.state = NSControlStateValueOn;
+	self.configurationButton = [NSButton buttonWithTitle:@"Settings" target:self action:@selector(showConfigurationMenu:)];
+	self.configurationButton.hidden = YES;
+	self.historyButton = [NSButton buttonWithTitle:@"History" target:self action:@selector(showSessionHistory:)];
+	self.historyButton.hidden = YES;
 	self.status = [NSTextField labelWithString:@""];
 	self.status.textColor = NSColor.secondaryLabelColor;
 	self.status.font      = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
 	self.status.lineBreakMode = NSLineBreakByTruncatingTail;
 
 	NSStackView* inputRow = [NSStackView stackViewWithViews:@[ self.input, self.sendButton ]];
-	NSStackView* footer   = [NSStackView stackViewWithViews:@[ self.includeSelection, self.status ]];
+	NSStackView* footer   = [NSStackView stackViewWithViews:@[ self.configurationButton, self.historyButton, self.includeSelection, self.status ]];
 	[self.input setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
 
 	NSStackView* bottom = [NSStackView stackViewWithViews:@[ inputRow, footer ]];
@@ -178,15 +194,28 @@
 	// has already been answered with "cancelled".
 	if(state != AgentSessionStatePrompting && _permissionAlert)
 		[self.view.window endSheet:_permissionAlert.window returnCode:NSModalResponseCancel];
+	if(state != AgentSessionStatePrompting && _permissionReview)
+		[_permissionReview dismiss];
 	[self updateStatus];
 }
 
 - (void)agentSession:(id <AgentSession>)session didReceiveText:(NSString*)text isThought:(BOOL)isThought
 {
+	if(_lastWasUser && !_atLineStart)
+		[self append:@"\n" attributes:[self bodyAttributes]];
+	_lastWasUser = NO;
 	if(isThought != _lastWasThought && !_atLineStart)
 		[self append:@"\n" attributes:[self bodyAttributes]];
 	_lastWasThought = isThought;
 	[self append:text attributes:isThought ? [self thoughtAttributes] : [self bodyAttributes]];
+}
+
+- (void)agentSession:(id <AgentSession>)session didReceiveUserText:(NSString*)text isFirstChunk:(BOOL)isFirstChunk
+{
+	if(isFirstChunk)
+		[self appendBlock:@"You:" attributes:[self userAttributes]];
+	[self append:text attributes:[self userAttributes]];
+	_lastWasUser = YES;
 }
 
 - (void)agentSession:(id <AgentSession>)session didStartToolCall:(NSString*)title kind:(NSString*)kind
@@ -223,6 +252,142 @@
 	[self appendBlock:message attributes:[self errorAttributes]];
 }
 
+- (void)agentSession:(id <AgentSession>)session didUpdateConfiguration:(NSArray<NSDictionary*>*)configOptions modes:(NSDictionary*)modes models:(NSDictionary*)models
+{
+	_configOptions = configOptions ?: @[ ];
+	_modes = modes;
+	_models = models;
+	self.configurationButton.hidden = _configOptions.count == 0 && ![_modes[@"availableModes"] isKindOfClass:[NSArray class]] && ![_models[@"availableModels"] isKindOfClass:[NSArray class]];
+}
+
+- (void)agentSession:(id <AgentSession>)session didUpdateAvailableSessions:(NSArray<NSDictionary*>*)sessions
+{
+	NSMutableArray* previousSessions = [NSMutableArray array];
+	NSString* currentSessionId = [(AcpClient*)_client currentSessionId];
+	for(NSDictionary* candidate in sessions)
+		if([candidate isKindOfClass:[NSDictionary class]] && [candidate[@"sessionId"] isKindOfClass:[NSString class]] && ![candidate[@"sessionId"] isEqual:currentSessionId])
+			[previousSessions addObject:candidate];
+	_availableSessions = previousSessions;
+	self.historyButton.hidden = _availableSessions.count == 0;
+}
+
+- (void)showSessionHistory:(NSButton*)sender
+{
+	NSMenu* menu = [NSMenu new];
+	for(NSDictionary* session in _availableSessions)
+	{
+		NSString* sessionId = session[@"sessionId"];
+		if(![sessionId isKindOfClass:[NSString class]] || [sessionId isEqual:((AcpClient*)_client).currentSessionId]) continue;
+		NSString* title = [session[@"title"] isKindOfClass:[NSString class]] ? session[@"title"] : [sessionId substringToIndex:MIN(sessionId.length, 16)];
+		NSMenuItem* item = [menu addItemWithTitle:title action:@selector(resumeSessionFromMenu:) keyEquivalent:@""];
+		item.target = self;
+		item.representedObject = session;
+		item.toolTip = sessionId;
+	}
+	if(menu.numberOfItems)
+		[menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSHeight(sender.bounds)) inView:sender];
+}
+
+- (void)resumeSessionFromMenu:(NSMenuItem*)sender
+{
+	NSDictionary* session = sender.representedObject;
+	[self.transcript.textStorage setAttributedString:[NSAttributedString new]];
+	_atLineStart = YES;
+	_lastWasUser = NO;
+	_lastWasThought = NO;
+	NSString* title = [session[@"title"] isKindOfClass:[NSString class]] ? session[@"title"] : @"Previous session";
+	[self appendBlock:[NSString stringWithFormat:@"Resuming: %@", title] attributes:[self metaAttributes]];
+	if([_client respondsToSelector:@selector(resumeSession:)])
+		[(AcpClient*)_client resumeSession:session];
+}
+
+- (NSArray<NSDictionary*>*)flattenedOptions:(NSArray*)options
+{
+	NSMutableArray* result = [NSMutableArray array];
+	for(NSDictionary* value in options)
+	{
+		if([value[@"options"] isKindOfClass:[NSArray class]])
+			[result addObjectsFromArray:value[@"options"]];
+		else
+			[result addObject:value];
+	}
+	return result;
+}
+
+- (void)addConfigurationMenuForState:(NSDictionary*)state valuesKey:(NSString*)valuesKey identifierKey:(NSString*)identifierKey currentKey:(NSString*)currentKey kind:(NSString*)kind label:(NSString*)label menu:(NSMenu*)menu
+{
+	NSArray* values = state[valuesKey];
+	if(![values isKindOfClass:[NSArray class]] || !values.count) return;
+	NSString* current = state[currentKey];
+	NSString* currentName = current;
+	for(NSDictionary* value in values)
+		if([value[identifierKey] isEqual:current]) currentName = value[@"name"] ?: current;
+	NSMenuItem* parent = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"%@: %@", label, currentName ?: @""] action:nil keyEquivalent:@""];
+	NSMenu* submenu = [NSMenu new];
+	for(NSDictionary* value in values)
+	{
+		NSString* valueId = value[identifierKey], *name = value[@"name"];
+		if(![valueId isKindOfClass:[NSString class]] || ![name isKindOfClass:[NSString class]]) continue;
+		NSMenuItem* item = [submenu addItemWithTitle:name action:@selector(selectConfigurationValue:) keyEquivalent:@""];
+		item.target = self;
+		item.representedObject = @{ @"kind": kind, @"id": valueId };
+		item.toolTip = value[@"description"];
+		item.state = [valueId isEqual:current] ? NSControlStateValueOn : NSControlStateValueOff;
+	}
+	parent.submenu = submenu;
+	[menu addItem:parent];
+}
+
+- (void)showConfigurationMenu:(NSButton*)sender
+{
+	NSMenu* menu = [NSMenu new];
+	NSMutableSet* categories = [NSMutableSet set];
+	for(NSDictionary* option in _configOptions)
+	{
+		if(![option[@"type"] isEqual:@"select"] || ![option[@"options"] isKindOfClass:[NSArray class]]) continue;
+		NSString* identifier = option[@"id"];
+		if(![identifier isKindOfClass:[NSString class]]) continue;
+		NSString* category = option[@"category"] ?: identifier;
+		[categories addObject:category];
+		NSArray* values = [self flattenedOptions:option[@"options"]];
+		NSString* current = option[@"currentValue"], *currentName = current;
+		for(NSDictionary* value in values)
+			if([value[@"value"] isEqual:current]) currentName = value[@"name"] ?: current;
+		NSMenuItem* parent = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"%@: %@", option[@"name"] ?: identifier, currentName ?: @""] action:nil keyEquivalent:@""];
+		NSMenu* submenu = [NSMenu new];
+		for(NSDictionary* value in values)
+		{
+			NSString* valueId = value[@"value"], *name = value[@"name"];
+			if(![valueId isKindOfClass:[NSString class]] || ![name isKindOfClass:[NSString class]]) continue;
+			NSMenuItem* item = [submenu addItemWithTitle:name action:@selector(selectConfigurationValue:) keyEquivalent:@""];
+			item.target = self;
+			item.representedObject = @{ @"kind": @"config", @"id": identifier, @"value": valueId };
+			item.toolTip = value[@"description"];
+			item.state = [valueId isEqual:current] ? NSControlStateValueOn : NSControlStateValueOff;
+		}
+		parent.submenu = submenu;
+		[menu addItem:parent];
+	}
+	if(![categories containsObject:@"mode"])
+		[self addConfigurationMenuForState:_modes valuesKey:@"availableModes" identifierKey:@"id" currentKey:@"currentModeId" kind:@"mode" label:@"Mode" menu:menu];
+	if(![categories containsObject:@"model"])
+		[self addConfigurationMenuForState:_models valuesKey:@"availableModels" identifierKey:@"modelId" currentKey:@"currentModelId" kind:@"model" label:@"Model" menu:menu];
+	if(menu.numberOfItems)
+		[menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSHeight(sender.bounds)) inView:sender];
+}
+
+- (void)selectConfigurationValue:(NSMenuItem*)sender
+{
+	NSDictionary* selection = sender.representedObject;
+	NSString* kind = selection[@"kind"], *identifier = selection[@"id"];
+	if([kind isEqual:@"config"] && [_client respondsToSelector:@selector(setConfigOption:value:)])
+		[(AcpClient*)_client setConfigOption:identifier value:selection[@"value"]];
+	else if([kind isEqual:@"mode"] && [_client respondsToSelector:@selector(setLegacyMode:)])
+		[(AcpClient*)_client setLegacyMode:identifier];
+	else if([kind isEqual:@"model"] && [_client respondsToSelector:@selector(setLegacyModel:)])
+		[(AcpClient*)_client setLegacyModel:identifier];
+}
+
 - (void)agentSession:(id <AgentSession>)session requestPermissionFor:(NSString*)title options:(NSArray<NSDictionary*>*)options completion:(void(^)(NSString* optionId))completion
 {
 	NSAlert* alert = [NSAlert new];
@@ -248,5 +413,37 @@
 		NSInteger index = response - NSAlertFirstButtonReturn;
 		completion(index >= 0 && index < (NSInteger)sorted.count ? sorted[index][@"optionId"] : nil);
 	}];
+}
+
+- (void)agentSession:(id <AgentSession>)session requestPermissionForToolCall:(NSDictionary*)toolCall title:(NSString*)title options:(NSArray<NSDictionary*>*)options completion:(void(^)(NSString* optionId))completion
+{
+	NSDictionary* diff = AcpPermissionDiff(toolCall);
+	NSString* path = [diff[@"path"] isKindOfClass:[NSString class]] ? [_context workspacePathForPath:diff[@"path"]] : nil;
+	if(!diff || !path)
+		return [self agentSession:session requestPermissionFor:title options:options completion:completion];
+
+	BOOL exists = [NSFileManager.defaultManager fileExistsAtPath:path];
+	NSString* original = exists ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : @"";
+	NSString* error = nil;
+	NSString* proposed = original ? AcpPermissionProposedContents(original, diff, &error) : nil;
+	if(!proposed)
+		return [self agentSession:session requestPermissionFor:title options:options completion:completion];
+
+	_permissionReview = [[AgentDiffReview alloc] initWithPath:path originalContents:original proposedContents:proposed title:session.agentName context:_context];
+	__weak AgentDiffReview* weakReview = _permissionReview;
+	_permissionReview.completion = ^(AgentDiffReviewOutcome outcome){
+		AgentDiffReview* review = weakReview;
+		if(self->_permissionReview == review) self->_permissionReview = nil;
+		completion(outcome == AgentDiffReviewAccepted ? AcpPermissionOptionForOutcome(options, YES) : (outcome == AgentDiffReviewRejected ? AcpPermissionOptionForOutcome(options, NO) : nil));
+	};
+	[_permissionReview show];
+}
+
+- (void)agentSessionDidCancelPendingPermission:(id <AgentSession>)session
+{
+	[_permissionReview dismiss];
+	_permissionReview = nil;
+	if(_permissionAlert)
+		[self.view.window endSheet:_permissionAlert.window returnCode:NSModalResponseCancel];
 }
 @end

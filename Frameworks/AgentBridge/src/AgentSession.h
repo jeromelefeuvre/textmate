@@ -14,6 +14,7 @@ typedef NS_ENUM(NSInteger, AgentSessionState) {
 @protocol AgentSessionDelegate <NSObject>
 - (void)agentSession:(id <AgentSession>)session didChangeState:(AgentSessionState)state;
 - (void)agentSession:(id <AgentSession>)session didReceiveText:(NSString*)text isThought:(BOOL)isThought;
+- (void)agentSession:(id <AgentSession>)session didReceiveUserText:(NSString*)text isFirstChunk:(BOOL)isFirstChunk;
 - (void)agentSession:(id <AgentSession>)session didStartToolCall:(NSString*)title kind:(NSString*)kind;
 - (void)agentSession:(id <AgentSession>)session toolCall:(NSString*)title didFinishWithStatus:(NSString*)status; // completed, failed
 - (void)agentSession:(id <AgentSession>)session didUpdatePlan:(NSArray<NSDictionary*>*)entries;
@@ -22,6 +23,10 @@ typedef NS_ENUM(NSInteger, AgentSessionState) {
 // options are ACP PermissionOption dictionaries (optionId, name, kind); call
 // completion with the chosen optionId, or nil to cancel.
 - (void)agentSession:(id <AgentSession>)session requestPermissionFor:(NSString*)title options:(NSArray<NSDictionary*>*)options completion:(void(^)(NSString* optionId))completion;
+- (void)agentSession:(id <AgentSession>)session requestPermissionForToolCall:(NSDictionary*)toolCall title:(NSString*)title options:(NSArray<NSDictionary*>*)options completion:(void(^)(NSString* optionId))completion;
+- (void)agentSessionDidCancelPendingPermission:(id <AgentSession>)session;
+- (void)agentSession:(id <AgentSession>)session didUpdateConfiguration:(NSArray<NSDictionary*>*)configOptions modes:(NSDictionary*)modes models:(NSDictionary*)models;
+- (void)agentSession:(id <AgentSession>)session didUpdateAvailableSessions:(NSArray<NSDictionary*>*)sessions;
 @end
 
 @protocol AgentSession <NSObject>

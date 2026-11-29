@@ -12,4 +12,10 @@
 @property (nonatomic, weak) id <AgentSessionDelegate> delegate;
 @property (nonatomic, readonly) AgentSessionState state;
 @property (nonatomic, readonly) NSString* agentName;
+@property (nonatomic, readonly) NSString* currentSessionId;
+- (void)start;
+- (void)setConfigOption:(NSString*)configId value:(id)value;
+- (void)setLegacyMode:(NSString*)modeId;
+- (void)setLegacyModel:(NSString*)modelId;
+- (void)resumeSession:(NSDictionary*)sessionInfo;
 @end

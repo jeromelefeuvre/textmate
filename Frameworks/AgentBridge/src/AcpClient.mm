@@ -2,6 +2,7 @@
 #import "AcpConnection.h"
 #import "AgentEditorContext.h"
 #import "AgentDiffReview.h"
+#import "AcpPermissionSupport.h"
 
 static NSInteger const kProtocolVersion = 1;
 
@@ -15,12 +16,22 @@ static NSInteger const kProtocolVersion = 1;
 	NSMutableDictionary<NSString*, NSString*>* _toolCallTitles;
 	NSMutableArray<void(^)(void)>* _pendingCancellations; // answer outstanding permission requests on cancel
 	NSMutableSet<AgentDiffReview*>* _reviews;
+	NSArray<NSDictionary*>* _configOptions;
+	NSDictionary* _modes;
+	NSDictionary* _models;
+	NSDictionary* _sessionCapabilities;
+	BOOL _supportsLoadSession;
+	NSString* _cwd;
+	NSMutableSet<NSString*>* _userMessageIds;
+	BOOL _anonymousUserMessageStarted;
 }
 @property (nonatomic, readwrite) AgentSessionState state;
 @property (nonatomic, readwrite) NSString* agentName;
 @end
 
 @implementation AcpClient
+- (NSString*)currentSessionId { return _sessionId; }
+
 - (instancetype)initWithCommand:(NSString*)command context:(AgentEditorContext*)context
 {
 	if(self = [super init])
@@ -32,6 +43,7 @@ static NSInteger const kProtocolVersion = 1;
 		_toolCallTitles       = [NSMutableDictionary dictionary];
 		_pendingCancellations = [NSMutableArray array];
 		_reviews              = [NSMutableSet set];
+		_userMessageIds       = [NSMutableSet set];
 	}
 	return self;
 }
@@ -64,6 +76,7 @@ static NSInteger const kProtocolVersion = 1;
 		return;
 
 	NSString* cwd = _context.workspaceFolders.firstObject ?: NSHomeDirectory();
+	_cwd = cwd;
 	_connection = [[AcpConnection alloc] initWithCommand:_command directory:cwd];
 
 	__weak AcpClient* weakSelf = self;
@@ -104,6 +117,9 @@ static NSInteger const kProtocolVersion = 1;
 
 	NSDictionary* info = result[@"agentInfo"];
 	self.agentName = info[@"title"] ?: info[@"name"] ?: @"Agent";
+	NSDictionary* capabilities = result[@"agentCapabilities"];
+	_sessionCapabilities = [capabilities[@"sessionCapabilities"] isKindOfClass:[NSDictionary class]] ? capabilities[@"sessionCapabilities"] : @{};
+	_supportsLoadSession = [capabilities[@"loadSession"] boolValue];
 
 	__weak AcpClient* weakSelf = self;
 	[_connection sendRequest:@"session/new" params:@{ @"cwd": cwd, @"mcpServers": @[ ] } completion:^(id result, NSDictionary* error){
@@ -113,17 +129,25 @@ static NSInteger const kProtocolVersion = 1;
 		if(error || ![result[@"sessionId"] isKindOfClass:[NSString class]])
 		{
 			NSString* message = error[@"message"] ?: @"no session id";
-			if([error[@"code"] integerValue] == -32000) // ACP auth_required
+			if([strongSelf->_command containsString:@" acp"] && [strongSelf->_command containsString:@"agy"])
+				message = @"Connect to Antigravity: run `agy acp --login` in a terminal, or open Antigravity.";
+			else if([error[@"code"] integerValue] == -32000)
 				message = [message stringByAppendingString:@" — the agent wants you to sign in: run it once in Terminal."];
 			return [strongSelf abortStartup:[NSString stringWithFormat:@"The agent did not start a session: %@", message]];
 		}
 		strongSelf->_sessionId = result[@"sessionId"];
+		strongSelf->_configOptions = [result[@"configOptions"] isKindOfClass:[NSArray class]] ? result[@"configOptions"] : @[ ];
+		strongSelf->_modes = [result[@"modes"] isKindOfClass:[NSDictionary class]] ? result[@"modes"] : nil;
+		strongSelf->_models = [result[@"models"] isKindOfClass:[NSDictionary class]] ? result[@"models"] : nil;
+		[strongSelf notifyConfiguration];
 		strongSelf.state = AgentSessionStateReady;
 
 		NSArray* blocks = [strongSelf->_whenReady copy];
 		[strongSelf->_whenReady removeAllObjects];
 		for(void(^block)(void) in blocks)
 			block();
+		if(strongSelf->_sessionCapabilities[@"list"])
+			[strongSelf refreshSessionList];
 	}];
 }
 
@@ -132,6 +156,53 @@ static NSInteger const kProtocolVersion = 1;
 	[_whenReady removeAllObjects];
 	[self fail:message];
 	[self stop];
+}
+
+- (void)notifyConfiguration
+{
+	[self.delegate agentSession:self didUpdateConfiguration:_configOptions ?: @[ ] modes:_modes models:_models];
+}
+
+- (void)refreshSessionList
+{
+	if(!_connection || !_sessionCapabilities[@"list"]) return;
+	[_connection sendRequest:@"session/list" params:@{ @"cwd": _cwd ?: NSHomeDirectory() } completion:^(id result, NSDictionary* error){
+		if(error)
+			return [self.delegate agentSession:self didFailWithMessage:error[@"message"] ?: @"Could not list previous sessions"];
+		NSArray* sessions = [result isKindOfClass:[NSDictionary class]] && [result[@"sessions"] isKindOfClass:[NSArray class]] ? result[@"sessions"] : @[ ];
+		[self.delegate agentSession:self didUpdateAvailableSessions:sessions];
+	}];
+}
+
+- (void)resumeSession:(NSDictionary*)sessionInfo
+{
+	NSString* sessionId = sessionInfo[@"sessionId"];
+	if(!_connection || !sessionId.length || [sessionId isEqual:_sessionId] || _state == AgentSessionStatePrompting || _state == AgentSessionStateStarting) return;
+	NSString* method = _supportsLoadSession ? @"session/load" : (_sessionCapabilities[@"resume"] ? @"session/resume" : nil);
+	if(!method)
+		return [self fail:@"This agent cannot resume sessions."];
+
+	NSString* previousSessionId = _sessionId;
+	_sessionId = sessionId; // session/load replays updates before its response
+	[_userMessageIds removeAllObjects];
+	_anonymousUserMessageStarted = NO;
+	self.state = AgentSessionStateStarting;
+	NSDictionary* params = @{ @"sessionId": sessionId, @"cwd": _cwd ?: NSHomeDirectory(), @"mcpServers": @[ ] };
+	[_connection sendRequest:method params:params completion:^(id result, NSDictionary* error){
+		if(error)
+		{
+			self->_sessionId = previousSessionId;
+			self.state = AgentSessionStateReady;
+			return [self fail:error[@"message"] ?: @"Could not resume this session"];
+		}
+		NSDictionary* sessionState = [result isKindOfClass:[NSDictionary class]] ? result : @{};
+		self->_configOptions = [sessionState[@"configOptions"] isKindOfClass:[NSArray class]] ? sessionState[@"configOptions"] : @[ ];
+		self->_modes = [sessionState[@"modes"] isKindOfClass:[NSDictionary class]] ? sessionState[@"modes"] : nil;
+		self->_models = [sessionState[@"models"] isKindOfClass:[NSDictionary class]] ? sessionState[@"models"] : nil;
+		[self notifyConfiguration];
+		self.state = AgentSessionStateReady;
+		[self refreshSessionList];
+	}];
 }
 
 - (void)connectionDidTerminate:(int)status stderr:(NSString*)stderrTail
@@ -238,8 +309,21 @@ static NSString* TextOfContent (id content)
 	NSString* kind = update[@"sessionUpdate"];
 	if([kind isEqualToString:@"agent_message_chunk"] || [kind isEqualToString:@"agent_thought_chunk"])
 	{
+		_anonymousUserMessageStarted = NO;
 		if(NSString* text = TextOfContent(update[@"content"]))
 			[self.delegate agentSession:self didReceiveText:text isThought:[kind isEqualToString:@"agent_thought_chunk"]];
+	}
+	else if([kind isEqualToString:@"user_message_chunk"])
+	{
+		if(NSString* text = TextOfContent(update[@"content"]))
+		{
+			NSString* messageId = update[@"messageId"];
+			BOOL hasMessageId = [messageId isKindOfClass:[NSString class]];
+			BOOL first = hasMessageId ? ![_userMessageIds containsObject:messageId] : !_anonymousUserMessageStarted;
+			if(hasMessageId) [_userMessageIds addObject:messageId];
+			else _anonymousUserMessageStarted = YES;
+			[self.delegate agentSession:self didReceiveUserText:text isFirstChunk:first];
+		}
 	}
 	else if([kind isEqualToString:@"tool_call"])
 	{
@@ -263,6 +347,76 @@ static NSString* TextOfContent (id content)
 		if([update[@"entries"] isKindOfClass:[NSArray class]])
 			[self.delegate agentSession:self didUpdatePlan:update[@"entries"]];
 	}
+	else if([kind isEqualToString:@"config_option_update"])
+	{
+		if([update[@"configOptions"] isKindOfClass:[NSArray class]])
+		{
+			_configOptions = update[@"configOptions"];
+			[self notifyConfiguration];
+		}
+	}
+	else if([kind isEqualToString:@"current_mode_update"])
+	{
+		if(_modes && [update[@"currentModeId"] isKindOfClass:[NSString class]])
+		{
+			NSMutableDictionary* modes = [_modes mutableCopy];
+			modes[@"currentModeId"] = update[@"currentModeId"];
+			_modes = modes;
+			[self notifyConfiguration];
+		}
+	}
+	else if([kind isEqualToString:@"current_model_update"])
+	{
+		if(_models && [update[@"currentModelId"] isKindOfClass:[NSString class]])
+		{
+			NSMutableDictionary* models = [_models mutableCopy];
+			models[@"currentModelId"] = update[@"currentModelId"];
+			_models = models;
+			[self notifyConfiguration];
+		}
+	}
+	else if([kind isEqualToString:@"session_info_update"])
+	{
+		[self refreshSessionList];
+	}
+}
+
+- (void)setConfigOption:(NSString*)configId value:(id)value
+{
+	if(!_sessionId || !configId.length || !value) return;
+	NSDictionary* params = @{ @"sessionId": _sessionId, @"configId": configId, @"value": value };
+	[_connection sendRequest:@"session/set_config_option" params:params completion:^(id result, NSDictionary* error){
+		if(error) return [self fail:error[@"message"] ?: @"Could not change the agent setting"];
+		if([result[@"configOptions"] isKindOfClass:[NSArray class]])
+		{
+			self->_configOptions = result[@"configOptions"];
+			[self notifyConfiguration];
+		}
+	}];
+}
+
+- (void)setLegacyMode:(NSString*)modeId
+{
+	if(!_sessionId || !modeId.length) return;
+	[_connection sendRequest:@"session/set_mode" params:@{ @"sessionId": _sessionId, @"modeId": modeId } completion:^(id result, NSDictionary* error){
+		if(error) return [self fail:error[@"message"] ?: @"Could not change the agent mode"];
+		NSMutableDictionary* modes = [self->_modes mutableCopy] ?: [NSMutableDictionary dictionary];
+		modes[@"currentModeId"] = modeId;
+		self->_modes = modes;
+		[self notifyConfiguration];
+	}];
+}
+
+- (void)setLegacyModel:(NSString*)modelId
+{
+	if(!_sessionId || !modelId.length) return;
+	[_connection sendRequest:@"session/set_model" params:@{ @"sessionId": _sessionId, @"modelId": modelId } completion:^(id result, NSDictionary* error){
+		if(error) return [self fail:error[@"message"] ?: @"Could not change the agent model"];
+		NSMutableDictionary* models = [self->_models mutableCopy] ?: [NSMutableDictionary dictionary];
+		models[@"currentModelId"] = modelId;
+		self->_models = models;
+		[self notifyConfiguration];
+	}];
 }
 
 // =========================
@@ -294,11 +448,20 @@ static NSString* TextOfContent (id content)
 		answered = YES;
 		respond(@{ @"outcome": optionId ? @{ @"outcome": @"selected", @"optionId": optionId } : @{ @"outcome": @"cancelled" } }, nil);
 	};
-	void(^cancel)(void) = ^{ answer(nil); };
+	void(^cancel)(void) = ^{
+		if([self.delegate respondsToSelector:@selector(agentSessionDidCancelPendingPermission:)])
+			[self.delegate agentSessionDidCancelPendingPermission:self];
+		answer(nil);
+	};
 	[_pendingCancellations addObject:cancel];
 
 	__weak AcpClient* weakSelf = self;
-	[self.delegate agentSession:self requestPermissionFor:title options:options completion:^(NSString* optionId){
+	if([AcpPermissionDiff(toolCall) isKindOfClass:[NSDictionary class]] && [self.delegate respondsToSelector:@selector(agentSession:requestPermissionForToolCall:title:options:completion:)])
+		[self.delegate agentSession:self requestPermissionForToolCall:toolCall title:title options:options completion:^(NSString* optionId){
+			if(AcpClient* strongSelf = weakSelf) [strongSelf->_pendingCancellations removeObject:cancel];
+			answer(optionId);
+		}];
+	else [self.delegate agentSession:self requestPermissionFor:title options:options completion:^(NSString* optionId){
 		if(AcpClient* strongSelf = weakSelf)
 			[strongSelf->_pendingCancellations removeObject:cancel];
 		answer(optionId);

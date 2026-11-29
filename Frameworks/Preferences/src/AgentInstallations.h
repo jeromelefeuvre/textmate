@@ -7,7 +7,7 @@ extern NSString* const AgentInstallationsDidChangeNotification;
 @property (nonatomic, readonly) NSString* identifier;     // claude, gemini, codex
 @property (nonatomic, readonly) NSString* title;
 @property (nonatomic, readonly) NSString* command;        // what the pane runs
-@property (nonatomic, readonly) NSString* installCommand; // shell command shown and run by Install
+@property (nonatomic, readonly) NSString* installCommand; // nil when supplied by another app
 @property (nonatomic, readonly) BOOL requiresNode;        // installed through npm
 
 // Valid once AgentInstallations has checked (see hasChecked).
