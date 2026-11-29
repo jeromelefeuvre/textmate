@@ -83,6 +83,7 @@ static NSMutableArray* gWaiting;
 			[AgentInstallation agentWithIdentifier:@"claude" title:@"Claude Code" command:@"claude" installCommand:@"curl -fsSL https://claude.ai/install.sh | bash" requiresNode:NO],
 			[AgentInstallation agentWithIdentifier:@"gemini" title:@"Gemini CLI"  command:@"gemini" installCommand:@"npm install -g @google/gemini-cli" requiresNode:YES],
 			[AgentInstallation agentWithIdentifier:@"codex"  title:@"Codex"       command:@"codex"  installCommand:@"npm install -g @openai/codex" requiresNode:YES],
+			[AgentInstallation agentWithIdentifier:@"antigravity" title:@"Antigravity" command:@"agy" installCommand:nil requiresNode:NO],
 		];
 	}
 	return gAgents;
@@ -118,7 +119,7 @@ static NSMutableArray* gWaiting;
 		[names addObject:agent.command];
 
 	NSString* script = [NSString stringWithFormat:
-		@"for c in %@; do p=$(command -v \"$c\" 2>/dev/null) || continue; "
+		@"for c in %@; do p=$(command -v \"$c\" 2>/dev/null) || { [ \"$c\" = agy ] && [ -x \"$HOME/.gemini/bin/agy\" ] && p=\"$HOME/.gemini/bin/agy\" || continue; }; "
 		@"v=$(\"$p\" --version 2>/dev/null </dev/null | head -n 1); "
 		@"printf '%%s\\t%%s\\t%%s\\n' \"$c\" \"$p\" \"$v\"; done", [names componentsJoinedByString:@" "]];
 

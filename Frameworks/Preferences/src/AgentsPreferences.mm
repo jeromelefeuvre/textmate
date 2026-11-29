@@ -102,11 +102,11 @@ static NSTextField* HelpLabel (NSString* text)
 		row.spinner.controlSize = NSControlSizeSmall;
 		row.spinner.displayedWhenStopped = NO;
 
-		row.commandLabel = [NSTextField labelWithString:agent.installCommand];
+		row.commandLabel = [NSTextField labelWithString:agent.installCommand ?: @"Installed with Antigravity — antigravity.google"];
 		row.commandLabel.font       = [NSFont monospacedSystemFontOfSize:NSFont.smallSystemFontSize weight:NSFontWeightRegular];
 		row.commandLabel.textColor  = NSColor.secondaryLabelColor;
 		row.commandLabel.selectable = YES;
-		row.commandLabel.toolTip    = @"The command Install runs in your login shell; you can also paste it in a terminal";
+		row.commandLabel.toolTip    = agent.installCommand ? @"The command Install runs in your login shell; you can also paste it in a terminal" : @"Install Antigravity from antigravity.google";
 
 		NSStackView* statusRow = [NSStackView stackViewWithViews:@[ row.statusIcon, row.statusLabel, row.spinner, row.installButton ]];
 		[statusRow.widthAnchor constraintEqualToConstant:380].active = YES;
@@ -215,8 +215,9 @@ static NSTextField* HelpLabel (NSString* text)
 		row.statusIcon.contentTintColor = color;
 		row.statusIcon.hidden = symbol == nil;
 		row.installButton.title   = agent.isInstalled ? @"Update" : @"Install";
-		row.installButton.enabled = checked && !row.installing && !needsNode;
-		row.installButton.hidden  = row.installing;
+		row.installButton.enabled = checked && !row.installing && !needsNode && agent.installCommand != nil;
+		row.installButton.hidden  = row.installing || agent.installCommand == nil;
+		row.commandLabel.hidden = agent.installCommand != nil;
 		if(row.installing || !checked)
 			[row.spinner startAnimation:self];
 		else

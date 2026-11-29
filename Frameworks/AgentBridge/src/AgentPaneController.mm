@@ -42,10 +42,23 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 	static NSArray* agents = ^{
 		NSMutableArray* result = [NSMutableArray array];
 		for(AgentInstallation* installation in AgentInstallations.agents)
+		if(![installation.identifier isEqualToString:@"antigravity"])
 			[result addObject:[self agentWithIdentifier:installation.identifier title:installation.title command:installation.command]];
 		return result;
 	}();
 	return agents;
+}
+
++ (instancetype)antigravityAgent
+{
+	AgentInstallation* installation = nil;
+	for(AgentInstallation* candidate in AgentInstallations.agents)
+		if([candidate.identifier isEqualToString:@"antigravity"]) installation = candidate;
+	NSString* path = installation.isInstalled ? installation.path : @"agy";
+	NSString* quoted = [NSString stringWithFormat:@"'%@'", [path stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"]];
+	AgentPaneAgent* agent = [self agentWithIdentifier:@"antigravity" title:@"Antigravity" command:[quoted stringByAppendingString:@" acp"]];
+	agent.kind = AgentPaneAgentKindACP;
+	return agent;
 }
 
 + (instancetype)anthropicAgent
@@ -277,7 +290,7 @@ static NSSet<NSString*>* InstalledCommands ()
 
 - (NSArray<AgentPaneAgent*>*)allAgents
 {
-	return [AgentPaneAgent.terminalAgents arrayByAddingObjectsFromArray:@[ AgentPaneAgent.anthropicAgent, AgentPaneAgent.acpAgent ]];
+	return [AgentPaneAgent.terminalAgents arrayByAddingObjectsFromArray:@[ AgentPaneAgent.antigravityAgent, AgentPaneAgent.anthropicAgent, AgentPaneAgent.acpAgent ]];
 }
 
 - (AgentPaneAgent*)agentWithIdentifier:(NSString*)identifier
@@ -296,7 +309,7 @@ static NSSet<NSString*>* InstalledCommands ()
 	{
 		case AgentPaneAgentKindTerminal:  return [_installed containsObject:agent.command];
 		case AgentPaneAgentKindAnthropic: return YES; // asks for a key when there is none
-		case AgentPaneAgentKindACP:       return agent.command.length != 0;
+		case AgentPaneAgentKindACP:       return [agent.identifier isEqualToString:@"antigravity"] ? [[InstalledCommands() allObjects] containsObject:@"agy"] : agent.command.length != 0;
 	}
 	return NO;
 }
@@ -443,6 +456,8 @@ static NSSet<NSString*>* InstalledCommands ()
 		id <AgentSession> session = agent.kind == AgentPaneAgentKindAnthropic ? [[AnthropicAgent alloc] initWithContext:_context] : [[AcpClient alloc] initWithCommand:agent.command context:_context];
 		tab.chat = [[AgentChatViewController alloc] initWithSession:session context:_context];
 		tab.view = tab.chat.view;
+		if(agent.kind == AgentPaneAgentKindACP)
+			[(AcpClient*)session start]; // load session configuration before the first prompt
 	}
 }
 
@@ -584,6 +599,12 @@ static NSSet<NSString*>* InstalledCommands ()
 		item.representedObject = agent;
 		item.enabled = available;
 	}
+	AgentPaneAgent* antigravity = AgentPaneAgent.antigravityAgent;
+	BOOL agyInstalled = [InstalledCommands() containsObject:@"agy"];
+	NSMenuItem* agyItem = [menu addItemWithTitle:agyInstalled ? antigravity.title : @"Antigravity (not installed)" action:action keyEquivalent:@""];
+	agyItem.target = self;
+	agyItem.representedObject = antigravity;
+	agyItem.enabled = agyInstalled;
 
 	[menu addItem:[NSMenuItem sectionHeaderWithTitle:@"In TextMate"]];
 	AgentPaneAgent* anthropic = AgentPaneAgent.anthropicAgent;
@@ -719,7 +740,7 @@ static NSSet<NSString*>* InstalledCommands ()
 		}
 		return;
 	}
-	if(AgentPaneTab* tab = _selectedTab; tab && (!tab.hasSession || tab.agent.kind == AgentPaneAgentKindACP))
+	if(AgentPaneTab* tab = _selectedTab; tab && (!tab.hasSession || [tab.agent.identifier isEqualToString:@"acp"]))
 	{
 		_selectedTab = nil;
 		[self selectTab:tab];

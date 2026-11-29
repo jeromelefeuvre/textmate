@@ -74,6 +74,7 @@ static NSData* JSONData (id object)
 	NSMutableDictionary<NSString*, NSString*>* _proposedContents; // keyed by file path
 	NSTimer* _keepAliveTimer;
 }
+- (void)presentDiffAtPath:(NSString*)path proposed:(NSString*)proposed;
 @end
 
 @implementation GeminiIDEServer
@@ -419,7 +420,37 @@ static NSDictionary* ToolText (NSString* text, BOOL isError)
 		return ToolText(@"openDiff needs an absolute filePath and newContent", YES);
 
 	[self closeReviewAtPath:path];
+	if(![_context workspacePathForPath:path])	// External project or a symlink that leaves the workspace.
+	{
+		NSAlert* alert = [NSAlert new];
+		alert.alertStyle = NSAlertStyleWarning;
+		alert.messageText = @"Gemini wants to edit a file outside this project";
+		alert.informativeText = [NSString stringWithFormat:@"%@\n\nReview this change only if you intended to edit a file in another project.", path.stringByAbbreviatingWithTildeInPath];
+		[alert addButtonWithTitle:@"Review Change"];
+		[alert addButtonWithTitle:@"Cancel"];
+		NSWindow* window = _context.window;
+		if(!window)
+		{
+			[self sendNotification:@"ide/diffRejected" params:@{ @"filePath": path }];
+			return @{ @"content": @[ ] };
+		}
+		__weak GeminiIDEServer* weakSelf = self;
+		[alert beginSheetModalForWindow:window completionHandler:^(NSModalResponse response){
+			GeminiIDEServer* strongSelf = weakSelf;
+			if(!strongSelf) return;
+			if(response == NSAlertFirstButtonReturn)
+				[strongSelf presentDiffAtPath:path proposed:proposed];
+			else
+				[strongSelf sendNotification:@"ide/diffRejected" params:@{ @"filePath": path }];
+		}];
+		return @{ @"content": @[ ] };
+	}
+	[self presentDiffAtPath:path proposed:proposed];
+	return @{ @"content": @[ ] };
+}
 
+- (void)presentDiffAtPath:(NSString*)path proposed:(NSString*)proposed
+{
 	// Gemini computed its edit against the file on disk, so that is the original.
 	NSString* original = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] ?: @"";
 	AgentDiffReview* review = [[AgentDiffReview alloc] initWithPath:path originalContents:original proposedContents:proposed title:@"Gemini" context:_context];
@@ -442,7 +473,6 @@ static NSDictionary* ToolText (NSString* text, BOOL isError)
 	dispatch_async(dispatch_get_main_queue(), ^{
 		[review show]; // after the tool result is on its way
 	});
-	return @{ @"content": @[ ] };
 }
 
 - (NSDictionary*)closeDiff:(NSDictionary*)arguments
