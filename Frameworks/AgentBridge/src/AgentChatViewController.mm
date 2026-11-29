@@ -20,6 +20,7 @@
 	NSDictionary* _models;
 	NSArray<NSDictionary*>* _availableSessions;
 }
+- (void)showPermissionReviews:(NSArray<NSDictionary*>*)reviews index:(NSUInteger)index agentName:(NSString*)agentName options:(NSArray<NSDictionary*>*)options completion:(void(^)(NSString* optionId))completion;
 @property (nonatomic) NSTextView* transcript;
 @property (nonatomic) NSTextField* input;
 @property (nonatomic) NSButton* sendButton;
@@ -417,23 +418,49 @@
 
 - (void)agentSession:(id <AgentSession>)session requestPermissionForToolCall:(NSDictionary*)toolCall title:(NSString*)title options:(NSArray<NSDictionary*>*)options completion:(void(^)(NSString* optionId))completion
 {
-	NSDictionary* diff = AcpPermissionDiff(toolCall);
-	NSString* path = [diff[@"path"] isKindOfClass:[NSString class]] ? [_context workspacePathForPath:diff[@"path"]] : nil;
-	if(!diff || !path)
+	NSArray<NSDictionary*>* diffs = AcpPermissionDiffs(toolCall);
+	if(!diffs.count)
 		return [self agentSession:session requestPermissionFor:title options:options completion:completion];
 
-	BOOL exists = [NSFileManager.defaultManager fileExistsAtPath:path];
-	NSString* original = exists ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : @"";
-	NSString* error = nil;
-	NSString* proposed = original ? AcpPermissionProposedContents(original, diff, &error) : nil;
-	if(!proposed)
-		return [self agentSession:session requestPermissionFor:title options:options completion:completion];
+	// Validate every file before showing any review so we never approve only
+	// part of a multi-file operation when one diff cannot be reconstructed.
+	NSMutableArray<NSDictionary*>* reviews = [NSMutableArray arrayWithCapacity:diffs.count];
+	NSMutableSet<NSString*>* paths = [NSMutableSet set];
+	for(NSDictionary* diff in diffs)
+	{
+		NSString* path = [diff[@"path"] isKindOfClass:[NSString class]] ? [_context workspacePathForPath:diff[@"path"]] : nil;
+		if(!path || [paths containsObject:path])
+			return [self agentSession:session requestPermissionFor:title options:options completion:completion];
+		[paths addObject:path];
 
-	_permissionReview = [[AgentDiffReview alloc] initWithPath:path originalContents:original proposedContents:proposed title:session.agentName context:_context];
+		BOOL exists = [NSFileManager.defaultManager fileExistsAtPath:path];
+		NSString* original = exists ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : @"";
+		NSString* error = nil;
+		NSString* proposed = original ? AcpPermissionProposedContents(original, diff, &error) : nil;
+		if(!proposed)
+			return [self agentSession:session requestPermissionFor:title options:options completion:completion];
+		[reviews addObject:@{ @"path": path, @"original": original, @"proposed": proposed }];
+	}
+
+	[self showPermissionReviews:reviews index:0 agentName:session.agentName options:options completion:completion];
+}
+
+- (void)showPermissionReviews:(NSArray<NSDictionary*>*)reviews index:(NSUInteger)index agentName:(NSString*)agentName options:(NSArray<NSDictionary*>*)options completion:(void(^)(NSString* optionId))completion
+{
+	NSDictionary* entry = reviews[index];
+	_permissionReview = [[AgentDiffReview alloc] initWithPath:entry[@"path"] originalContents:entry[@"original"] proposedContents:entry[@"proposed"] title:agentName context:_context];
 	__weak AgentDiffReview* weakReview = _permissionReview;
+	__weak AgentChatViewController* weakSelf = self;
 	_permissionReview.completion = ^(AgentDiffReviewOutcome outcome){
 		AgentDiffReview* review = weakReview;
-		if(self->_permissionReview == review) self->_permissionReview = nil;
+		AgentChatViewController* strongSelf = weakSelf;
+		if(strongSelf && strongSelf->_permissionReview == review) strongSelf->_permissionReview = nil;
+		if(outcome == AgentDiffReviewAccepted && index + 1 < reviews.count)
+		{
+			if(strongSelf)
+				return [strongSelf showPermissionReviews:reviews index:index + 1 agentName:agentName options:options completion:completion];
+			return completion(nil);
+		}
 		completion(outcome == AgentDiffReviewAccepted ? AcpPermissionOptionForOutcome(options, YES) : (outcome == AgentDiffReviewRejected ? AcpPermissionOptionForOutcome(options, NO) : nil));
 	};
 	[_permissionReview show];

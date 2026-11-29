@@ -456,7 +456,7 @@ static NSString* TextOfContent (id content)
 	[_pendingCancellations addObject:cancel];
 
 	__weak AcpClient* weakSelf = self;
-	if([AcpPermissionDiff(toolCall) isKindOfClass:[NSDictionary class]] && [self.delegate respondsToSelector:@selector(agentSession:requestPermissionForToolCall:title:options:completion:)])
+	if(AcpPermissionDiffs(toolCall).count && [self.delegate respondsToSelector:@selector(agentSession:requestPermissionForToolCall:title:options:completion:)])
 		[self.delegate agentSession:self requestPermissionForToolCall:toolCall title:title options:options completion:^(NSString* optionId){
 			if(AcpClient* strongSelf = weakSelf) [strongSelf->_pendingCancellations removeObject:cancel];
 			answer(optionId);

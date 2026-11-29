@@ -1,14 +1,19 @@
 #import "AcpPermissionSupport.h"
 #import "AnthropicSupport.h"
 
-NSDictionary* AcpPermissionDiff (NSDictionary* toolCall)
+NSArray<NSDictionary*>* AcpPermissionDiffs (NSDictionary* toolCall)
 {
-	if(![toolCall[@"kind"] isEqual:@"edit"] || ![toolCall[@"content"] isKindOfClass:[NSArray class]]) return nil;
+	if(![toolCall[@"kind"] isEqual:@"edit"] || ![toolCall[@"content"] isKindOfClass:[NSArray class]]) return @[ ];
 	NSMutableArray* diffs = [NSMutableArray array];
 	for(NSDictionary* block in toolCall[@"content"])
 		if([block isKindOfClass:[NSDictionary class]] && [block[@"type"] isEqual:@"diff"])
 			[diffs addObject:block];
-	// A single review maps to one file. Multi-file proposals use the legacy permission alert.
+	return diffs;
+}
+
+NSDictionary* AcpPermissionDiff (NSDictionary* toolCall)
+{
+	NSArray* diffs = AcpPermissionDiffs(toolCall);
 	return diffs.count == 1 ? diffs.firstObject : nil;
 }
 
