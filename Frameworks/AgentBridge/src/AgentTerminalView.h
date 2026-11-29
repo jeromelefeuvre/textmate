@@ -3,7 +3,9 @@
 // starts it again.
 
 @interface AgentTerminalView : NSView
-- (instancetype)initWithCommand:(NSString*)command directory:(NSString*)directory environment:(NSDictionary<NSString*, NSString*>*)environment;
+// environmentProvider is asked each time the command starts, so a restart
+// picks up a server port that was not ready, or changed, before.
+- (instancetype)initWithCommand:(NSString*)command directory:(NSString*)directory environmentProvider:(NSDictionary<NSString*, NSString*>*(^)(void))environmentProvider;
 @property (nonatomic, readonly, getter = isRunning) BOOL running;
 - (void)focus;
 - (void)terminate;

@@ -27,7 +27,7 @@ static NSString* HexColor (NSColor* color)
 {
 	NSString* _command;
 	NSString* _directory;
-	NSDictionary* _environment;
+	NSDictionary<NSString*, NSString*>*(^_environmentProvider)(void);
 
 	WKWebView* _webView;
 	AgentPty* _pty;
@@ -42,13 +42,13 @@ static NSString* HexColor (NSColor* color)
 @end
 
 @implementation AgentTerminalView
-- (instancetype)initWithCommand:(NSString*)command directory:(NSString*)directory environment:(NSDictionary<NSString*, NSString*>*)environment
+- (instancetype)initWithCommand:(NSString*)command directory:(NSString*)directory environmentProvider:(NSDictionary<NSString*, NSString*>*(^)(void))environmentProvider
 {
 	if(self = [super initWithFrame:NSZeroRect])
 	{
 		_command     = command;
 		_directory   = directory;
-		_environment = environment;
+		_environmentProvider = [environmentProvider copy];
 
 		AgentTerminalMessageProxy* proxy = [AgentTerminalMessageProxy new];
 		proxy.target = self;
@@ -225,7 +225,8 @@ static NSString* HexColor (NSColor* color)
 - (void)launch
 {
 	_exited = NO;
-	_pty = [[AgentPty alloc] initWithCommand:_command directory:_directory environment:_environment];
+	NSDictionary* environment = _environmentProvider ? _environmentProvider() : nil;
+	_pty = [[AgentPty alloc] initWithCommand:_command directory:_directory environment:environment ?: @{ }];
 
 	__weak AgentTerminalView* weakSelf = self;
 	_pty.outputHandler = ^(NSData* data){

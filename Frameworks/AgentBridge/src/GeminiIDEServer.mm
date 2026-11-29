@@ -520,8 +520,22 @@ static NSDictionary* ToolText (NSString* text, BOOL isError)
 	[self sendToEventStreams:event];
 }
 
+- (BOOL)hasEventStream
+{
+	for(GeminiIDEClient* client in _clients)
+	{
+		if(client.isEventStream)
+			return YES;
+	}
+	return NO;
+}
+
 - (void)sendContextUpdate
 {
+	// Computing the selection reads the whole buffer: only for a listener.
+	if(![self hasEventStream])
+		return;
+
 	NSMutableArray* openFiles = [NSMutableArray array];
 	AgentSelection* selection = _context.currentSelection;
 	if(selection.path && [NSFileManager.defaultManager fileExistsAtPath:selection.path])

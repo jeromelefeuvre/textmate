@@ -49,3 +49,8 @@
 // and write what this accepts.
 - (NSString*)workspacePathForPath:(NSString*)path;
 @end
+
+// Writes an agent's accepted edit. A symbolic link is followed so its target
+// changes and the link stays; an existing file keeps its permissions. The
+// write is atomic and creates missing parent directories.
+BOOL AgentWriteFile (NSString* path, NSString* contents, NSError** error);
