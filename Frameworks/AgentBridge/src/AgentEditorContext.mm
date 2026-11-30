@@ -240,3 +240,25 @@ BOOL AgentWriteFile (NSString* path, NSString* contents, NSError** error)
 		[fm setAttributes:@{ NSFilePosixPermissions: permissions } ofItemAtPath:target error:nil];
 	return YES;
 }
+
+NSString* AgentMentionText (NSString* path, NSArray<NSString*>* workspaceFolders, NSInteger startLine, NSInteger endLine, NSInteger endCharacter)
+{
+	NSString* shown = path;
+	for(NSString* folder in workspaceFolders)
+	{
+		NSString* root = [folder.stringByStandardizingPath stringByAppendingString:@"/"];
+		if([path.stringByStandardizingPath hasPrefix:root])
+		{
+			shown = [path.stringByStandardizingPath substringFromIndex:root.length];
+			break;
+		}
+	}
+
+	if(startLine < 0)
+		return [@"@" stringByAppendingString:shown];
+	if(endLine > startLine && endCharacter == 0)
+		--endLine;
+	if(endLine <= startLine)
+		return [NSString stringWithFormat:@"@%@#L%ld", shown, startLine + 1];
+	return [NSString stringWithFormat:@"@%@#L%ld-%ld", shown, startLine + 1, endLine + 1];
+}

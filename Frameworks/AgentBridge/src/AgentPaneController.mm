@@ -206,6 +206,7 @@ static NSSet<NSString*>* InstalledCommands ()
 	AgentPaneTab* _selectedTab;
 	NSSet<NSString*>* _installed;
 	BOOL _wantsFocus;
+	AgentSelection* _pendingSelection; // sent once the tabs exist
 }
 @end
 
@@ -272,6 +273,7 @@ static NSSet<NSString*>* InstalledCommands ()
 		if(!_tabs.count)
 			[self restoreTabs];
 		[self rebuildMenu];
+		[self sendPendingSelection];
 	}];
 }
 
@@ -742,6 +744,7 @@ static NSSet<NSString*>* InstalledCommands ()
 			_wantsFocus = YES;
 			[self addTabForAgent:agent select:YES];
 		}
+		[self sendPendingSelection];
 		return;
 	}
 	if(AgentPaneTab* tab = _selectedTab; tab && (!tab.hasSession || [tab.agent.identifier isEqualToString:@"acp"]))
@@ -753,6 +756,38 @@ static NSSet<NSString*>* InstalledCommands ()
 	{
 		[self rebuildMenu];
 	}
+}
+
+- (void)sendSelection:(AgentSelection*)selection
+{
+	if(!selection.path)
+		return NSBeep();
+	if(!_installed || !_selectedTab)
+	{
+		_pendingSelection = selection; // the pane is still loading its tabs
+		return;
+	}
+
+	NSInteger start = selection.isEmpty ? -1 : selection.startLine;
+	NSString* mention = AgentMentionText(selection.path, _context.workspaceFolders, start, selection.endLine, selection.endCharacter);
+	if(!_selectedTab.hasSession)
+		[self selectTab:_selectedTab];
+
+	if(_selectedTab.terminal)
+		[_selectedTab.terminal pasteText:[mention stringByAppendingString:@" "]];
+	else if(_selectedTab.chat)
+		[_selectedTab.chat insertReference:[mention stringByAppendingString:@" "]];
+	else
+		return NSBeep(); // e.g. Claude (API key) without a key
+	[self focusAgent];
+}
+
+- (void)sendPendingSelection
+{
+	AgentSelection* selection = _pendingSelection;
+	_pendingSelection = nil;
+	if(selection)
+		[self sendSelection:selection];
 }
 
 - (void)focusAgent

@@ -84,6 +84,9 @@ static void* kKVOContext = &kKVOContext;
 	NSMenuItem* paneItem = [[NSMenuItem alloc] initWithTitle:@"Show Agent Pane" action:@selector(toggleAgentPane:) keyEquivalent:@"a"];
 	paneItem.keyEquivalentModifierMask = NSEventModifierFlagCommand|NSEventModifierFlagControl;
 	paneItem.target = self;
+	NSMenuItem* sendItem = [[NSMenuItem alloc] initWithTitle:@"Send Selection to Agent" action:@selector(sendSelectionToAgent:) keyEquivalent:@"k"];
+	sendItem.keyEquivalentModifierMask = NSEventModifierFlagCommand|NSEventModifierFlagOption;
+	sendItem.target = self;
 
 	// After the first group of window commands, before the window list.
 	NSInteger index = 0;
@@ -91,6 +94,7 @@ static void* kKVOContext = &kKVOContext;
 		++index;
 	[windowMenu insertItem:[NSMenuItem separatorItem] atIndex:index];
 	[windowMenu insertItem:paneItem atIndex:index+1];
+	[windowMenu insertItem:sendItem atIndex:index+2];
 }
 
 - (DocumentWindowController*)frontmostWindowController
@@ -105,6 +109,13 @@ static void* kKVOContext = &kKVOContext;
 
 - (BOOL)validateMenuItem:(NSMenuItem*)item
 {
+	if(item.action == @selector(sendSelectionToAgent:))
+	{
+		AgentBridgeWindow* window = [_windows objectForKey:[self frontmostWindowController]];
+		BOOL hasSelection = !window.context.currentSelection.isEmpty;
+		item.title = hasSelection ? @"Send Selection to Agent" : @"Send File to Agent";
+		return window.context.currentSelection.path != nil;
+	}
 	if(item.action == @selector(toggleAgentPane:))
 	{
 		AgentBridgeWindow* window = [_windows objectForKey:[self frontmostWindowController]];
@@ -126,6 +137,19 @@ static void* kKVOContext = &kKVOContext;
 		return;
 	BOOL visible = window.pane && window.context.windowController.sidePaneView == window.pane.view;
 	[self setAgentPaneVisible:!visible forWindow:window focus:YES];
+}
+
+// Like VS Code's "Insert At-Mention": shows the pane if needed and types a
+// reference to the selection into the current tab's agent.
+- (void)sendSelectionToAgent:(id)sender
+{
+	AgentBridgeWindow* window = [_windows objectForKey:[self frontmostWindowController]];
+	AgentSelection* selection = window.context.currentSelection;
+	if(!window || !selection.path)
+		return NSBeep();
+	if(!window.pane || window.context.windowController.sidePaneView != window.pane.view)
+		[self setAgentPaneVisible:YES forWindow:window focus:NO];
+	[window.pane sendSelection:selection];
 }
 
 - (void)setAgentPaneVisible:(BOOL)flag forWindow:(AgentBridgeWindow*)window focus:(BOOL)focus

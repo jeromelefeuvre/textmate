@@ -11,6 +11,7 @@
 // their tab or the window closes. Closing the last tab hides the pane.
 
 @class AgentEditorContext;
+@class AgentSelection;
 
 @interface AgentPaneController : NSViewController
 - (instancetype)initWithContext:(AgentEditorContext*)context;
@@ -31,5 +32,10 @@
 @property (nonatomic, copy) void(^stateChangeHandler)(void);
 
 - (void)focusAgent;
+// Hands the editor's selection (or its file) to the agent of the current
+// tab: a terminal agent gets "@path#L5-10" typed into its prompt, a chat gets
+// it in the message being written with "Include selection" on. Nothing is
+// sent: the user finishes the prompt.
+- (void)sendSelection:(AgentSelection*)selection;
 - (void)shutdown; // stops the agent of every tab
 @end

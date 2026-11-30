@@ -48,3 +48,15 @@ void test_write_creates_parent_directories ()
 	OAK_ASSERT([[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] isEqualToString:@"x"]);
 	[NSFileManager.defaultManager removeItemAtPath:dir error:nil];
 }
+
+void test_mention_text ()
+{
+	NSArray* folders = @[ @"/p/proj" ];
+	OAK_ASSERT([AgentMentionText(@"/p/proj/src/a.mm", folders, -1, 0, 0) isEqualToString:@"@src/a.mm"]);
+	OAK_ASSERT([AgentMentionText(@"/p/proj/src/a.mm", folders, 4, 4, 7) isEqualToString:@"@src/a.mm#L5"]);
+	OAK_ASSERT([AgentMentionText(@"/p/proj/src/a.mm", folders, 4, 9, 3) isEqualToString:@"@src/a.mm#L5-10"]);
+	// Whole lines selected end at column 0 of the next line.
+	OAK_ASSERT([AgentMentionText(@"/p/proj/src/a.mm", folders, 4, 10, 0) isEqualToString:@"@src/a.mm#L5-10"]);
+	OAK_ASSERT([AgentMentionText(@"/other/b.txt", folders, -1, 0, 0) isEqualToString:@"@/other/b.txt"]);
+	OAK_ASSERT([AgentMentionText(@"/p/project2/c.txt", folders, -1, 0, 0) isEqualToString:@"@/p/project2/c.txt"]);
+}

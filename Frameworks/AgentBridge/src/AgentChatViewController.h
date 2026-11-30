@@ -9,5 +9,8 @@
 - (instancetype)initWithSession:(id <AgentSession>)session context:(AgentEditorContext*)context;
 @property (nonatomic, readonly, getter = isBusy) BOOL busy; // a turn is running or the agent is starting
 - (void)focusInput;
+// Turns on "Include selection", appends text to the message being typed and
+// focuses it.
+- (void)insertReference:(NSString*)text;
 - (void)shutdown; // stops the agent
 @end

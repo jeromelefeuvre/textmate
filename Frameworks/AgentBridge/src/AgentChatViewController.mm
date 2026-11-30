@@ -100,6 +100,17 @@
 	return _client.state == AgentSessionStatePrompting || _client.state == AgentSessionStateStarting;
 }
 
+- (void)insertReference:(NSString*)text
+{
+	[self view]; // loads the controls
+	self.includeSelection.state = NSControlStateValueOn;
+	NSString* current = self.input.stringValue;
+	NSString* separator = current.length && ![current hasSuffix:@" "] ? @" " : @"";
+	self.input.stringValue = [NSString stringWithFormat:@"%@%@%@", current, separator, text];
+	[self focusInput];
+	[self.input.currentEditor moveToEndOfDocument:nil];
+}
+
 - (void)focusInput
 {
 	[self.view.window makeFirstResponder:self.input];

@@ -54,3 +54,10 @@
 // changes and the link stays; an existing file keeps its permissions. The
 // write is atomic and creates missing parent directories.
 BOOL AgentWriteFile (NSString* path, NSString* contents, NSError** error);
+
+// "@path#L5-10" for a mention typed into an agent's prompt, the form Claude
+// Code uses for its own at-mentions. path is made relative to the first
+// workspace folder containing it. Lines are zero-based; startLine < 0 means
+// the whole file. A selection ending at column 0 of a line does not count
+// that line.
+NSString* AgentMentionText (NSString* path, NSArray<NSString*>* workspaceFolders, NSInteger startLine, NSInteger endLine, NSInteger endCharacter);

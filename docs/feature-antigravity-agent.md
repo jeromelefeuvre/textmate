@@ -1,11 +1,11 @@
 # Feature : Antigravity (`agy`) dans le panneau d'agents
 
-Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit `d5618653`.
+Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Add Send Selection to Agent ».
 Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ## Ce qui existe déjà sur la branche
 
-16 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
+18 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
 
 ### Historique
 
@@ -27,6 +27,8 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 | `1d04148e` | Correctifs mineurs de la revue, confirmation hors projet pour Claude et ACP, dossier de projet disparu |
 | `8e0dbb3d` | Préférences → Agents : l'onglet défile et la fenêtre est redimensionnable |
 | `d5618653` | Ignorer `.serena/` et `graphify-out/` |
+| `d13aedc9` | Mise à jour de ce document |
+| (ce commit) | Envoyer la sélection à l'agent (⌥⌘K) |
 
 ### Architecture
 
@@ -69,11 +71,12 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 - Chat Anthropic contre la vraie API et Codex n'ont pas été validés manuellement.
 - Dossier de projet supprimé ou déplacé : les agents ACP et en terminal affichent « The project folder no longer exists » au lieu de l'erreur de lancement brute.
 - Préférences → Agents est plus haut que beaucoup d'écrans : l'onglet défile et la fenêtre se redimensionne (`8e0dbb3d`). La ligne d'aide Node.js est masquée avec sa ligne de grille quand npm est présent.
+- Envoyer la sélection à l'agent (⌥⌘K) a été validé par l'utilisateur avec un onglet Claude Code, un onglet chat et le panneau fermé.
 - Une compilation a signalé des warnings préexistants dans des fichiers hors de ce changement (tableaux variables C++, API AppKit dépréciée, variable inutilisée). Un warning de capture forte introduit dans la revue ACP a été corrigé; les fichiers ObjC++ modifiés ont ensuite compilé sans ce warning.
 
 ### Tests automatisés
 
-`AgentBridge_test` : 41 tests, tous passés au commit `1d04148e` (`build/Frameworks/AgentBridge/AgentBridge_tests --no-parallel -v`). Fichiers : `t_agent_diff.cc`, `t_anthropic_support.mm`, `t_agent_pty.mm` (dont un test qui vérifie qu'un descripteur ouvert après la fin d'un agent n'est pas touché), `t_gemini_http.mm` (dont `GeminiTruncateUTF8`), `t_agent_write_file.mm` (lien symbolique suivi, permissions conservées, dossiers créés) et `t_acp_permission.mm` (extraction et reconstruction des diffs ACP).
+`AgentBridge_test` : 42 tests, tous passés (`build/Frameworks/AgentBridge/AgentBridge_tests --no-parallel -v`). Fichiers : `t_agent_diff.cc`, `t_anthropic_support.mm`, `t_agent_pty.mm` (dont un test qui vérifie qu'un descripteur ouvert après la fin d'un agent n'est pas touché), `t_gemini_http.mm` (dont `GeminiTruncateUTF8`), `t_agent_write_file.mm` (lien symbolique suivi, permissions conservées, dossiers créés, et `test_mention_text` pour la référence `@chemin#L5-10`) et `t_acp_permission.mm` (extraction et reconstruction des diffs ACP).
 
 ### Revue de code
 
@@ -148,6 +151,15 @@ Scripts de sonde utilisés (à recréer si besoin, ils étaient dans un scratchp
 - Lorsqu'un client appelle le MCP TextMate `openDiff` avec un chemin hors du projet (y compris un lien symbolique sortant), TextMate affiche une confirmation supplémentaire avant d'ouvrir la diff.
 - Cette confirmation ne couvre pas les écritures effectuées directement par l'outil natif Gemini CLI `File`; celles-ci ne passent pas par `GeminiIDEServer`.
 - Validation sans Gemini CLI : un client MCP local lit le fichier de découverte privé et appelle `tools/call` / `openDiff` sur un chemin extérieur. L'utilisateur a confirmé que l'avertissement et la diff s'affichent.
+### 4. Envoyer la sélection à l'agent — terminé
+
+- Window → « Send Selection to Agent » (⌥⌘K, comme VS Code) ; le titre devient « Send File to Agent » sans sélection. Le menu est actif dès que le document a un chemin.
+- `AgentMentionText` construit `@chemin#L5` ou `@chemin#L5-10`, relatif au premier dossier du projet qui contient le fichier, absolu sinon. Une sélection de lignes entières (fin en colonne 0) ne compte pas la ligne suivante.
+- Onglet terminal (Claude Code, Gemini CLI, Codex) : la référence est collée dans la saisie (`tmPaste`, collage entre crochets de xterm.js), sans Entrée. Si l'agent démarre encore, elle est mise en attente et collée 1,5 s après le lancement.
+- Onglet chat (API Anthropic, ACP) : la référence s'ajoute au message en cours et « Include selection » est cochée.
+- Le panneau s'ouvre s'il est masqué ; la référence attend la fin de la détection des agents et la création de l'onglet.
+- La notification `at_mentioned` du protocole IDE de Claude Code n'est pas utilisée : elle irait à tous les onglets Claude de la fenêtre, pas seulement à l'onglet actif.
+- Limite : un chemin avec des espaces est envoyé sans guillemets.
 
 ## Contraintes du projet (rappel)
 

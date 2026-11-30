@@ -75,6 +75,14 @@ window.tmWrite = function (base64)
 		term.write(decode(base64));
 };
 
+// Text the user sends from the editor. xterm.js wraps it in bracketed paste
+// when the program asked for it, so newlines do not submit.
+window.tmPaste = function (text)
+{
+	if(term)
+		term.paste(text);
+};
+
 window.tmFocus = function ()
 {
 	if(term)

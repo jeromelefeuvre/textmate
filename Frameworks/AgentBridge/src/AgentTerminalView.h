@@ -8,5 +8,8 @@
 - (instancetype)initWithCommand:(NSString*)command directory:(NSString*)directory environmentProvider:(NSDictionary<NSString*, NSString*>*(^)(void))environmentProvider;
 @property (nonatomic, readonly, getter = isRunning) BOOL running;
 - (void)focus;
+// Types text into the agent as a paste. Text sent before the agent has
+// started waits for it.
+- (void)pasteText:(NSString*)text;
 - (void)terminate;
 @end
