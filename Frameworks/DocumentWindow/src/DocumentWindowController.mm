@@ -2184,9 +2184,11 @@ static CGFloat const kLayoutMinWidth     = 300;
 
 - (void)splitViewDidResizeSubviews:(NSNotification*)aNotification
 {
-	// Only a drag of the divider changes the remembered width.
+	// Only a drag of the divider changes the remembered width: AppKit adds
+	// NSSplitViewDividerIndex to userInfo then, and not when the window is
+	// resized (which also arrives as a mouse drag).
 	NSView* pane = self.sidePaneView;
-	if(pane && NSApp.currentEvent.type == NSEventTypeLeftMouseDragged)
+	if(pane && aNotification.userInfo[@"NSSplitViewDividerIndex"])
 		[NSUserDefaults.standardUserDefaults setInteger:round(NSWidth(pane.frame)) forKey:kUserDefaultsSidePaneWidthKey];
 }
 

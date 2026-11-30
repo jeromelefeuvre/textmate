@@ -842,7 +842,8 @@ static NSString* StringArgument (NSDictionary* input, NSString* key, NSString** 
 	NSString* displayPath = [self displayPath:path];
 	review.completion = ^(AgentDiffReviewOutcome outcome){
 		AnthropicAgent* strongSelf = weakSelf;
-		if(AgentDiffReview* strongReview = weakReview)
+		AgentDiffReview* strongReview = weakReview;
+		if(strongSelf && strongReview)
 			[strongSelf->_reviews removeObject:strongReview];
 		if(outcome != AgentDiffReviewAccepted)
 			return completion([NSString stringWithFormat:@"The user rejected the change to %@. Ask them what they want instead of retrying it.", displayPath], YES);

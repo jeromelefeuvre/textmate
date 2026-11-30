@@ -55,3 +55,20 @@ void test_http_response_has_length ()
 	OAK_ASSERT([text hasPrefix:@"HTTP/1.1 200 "]);
 	OAK_ASSERT([text containsString:@"Content-Length: 2\r\n\r\n{}"]);
 }
+
+void test_truncate_utf8_keeps_short_text ()
+{
+	OAK_ASSERT([GeminiTruncateUTF8(@"abc", 10) isEqualToString:@"abc"]);
+}
+
+void test_truncate_utf8_respects_limit_and_characters ()
+{
+	// e-acute is 2 bytes; a family emoji (ZWJ sequence) is 25 bytes.
+	NSString* text = @"ab\u00E9\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466cd";
+	NSString* cut = GeminiTruncateUTF8(text, 10);
+	OAK_ASSERT([cut isEqualToString:@"ab\u00E9"]); // the emoji does not fit and is not split
+	OAK_ASSERT([cut lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= 10);
+
+	for(NSUInteger limit = 0; limit < 40; ++limit)
+		OAK_ASSERT([GeminiTruncateUTF8(text, limit) lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= limit);
+}

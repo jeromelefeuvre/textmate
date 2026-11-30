@@ -76,6 +76,9 @@ static NSInteger const kProtocolVersion = 1;
 		return;
 
 	NSString* cwd = _context.workspaceFolders.firstObject ?: NSHomeDirectory();
+	BOOL isDirectory = NO;
+	if(![NSFileManager.defaultManager fileExistsAtPath:cwd isDirectory:&isDirectory] || !isDirectory)
+		return [_whenReady removeAllObjects], [self fail:[NSString stringWithFormat:@"The project folder no longer exists: %@\nOpen the project again from its new location.", cwd.stringByAbbreviatingWithTildeInPath]];
 	_cwd = cwd;
 	_connection = [[AcpConnection alloc] initWithCommand:_command directory:cwd];
 
@@ -515,7 +518,8 @@ static NSString* TextOfContent (id content)
 	__weak AgentDiffReview* weakReview = review;
 	review.completion = ^(AgentDiffReviewOutcome outcome){
 		AcpClient* strongSelf = weakSelf;
-		if(AgentDiffReview* strongReview = weakReview)
+		AgentDiffReview* strongReview = weakReview;
+		if(strongSelf && strongReview)
 			[strongSelf->_reviews removeObject:strongReview];
 		if(outcome != AgentDiffReviewAccepted)
 			return respond(nil, @{ @"code": @(-32000), @"message": @"The user rejected this edit" });

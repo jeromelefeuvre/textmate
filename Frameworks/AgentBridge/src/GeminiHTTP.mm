@@ -77,3 +77,19 @@ NSData* GeminiHTTPResponse (NSInteger status, NSDictionary<NSString*, NSString*>
 		[response appendData:body];
 	return response;
 }
+
+NSString* GeminiTruncateUTF8 (NSString* text, NSUInteger maxBytes)
+{
+	if([text lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= maxBytes)
+		return text;
+
+	__block NSUInteger bytes = 0, end = 0;
+	[text enumerateSubstringsInRange:NSMakeRange(0, text.length) options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(NSString* character, NSRange range, NSRange enclosingRange, BOOL* stop){
+		NSUInteger size = [character lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+		if(bytes + size > maxBytes)
+			return (void)(*stop = YES);
+		bytes += size;
+		end = NSMaxRange(range);
+	}];
+	return [text substringToIndex:end];
+}

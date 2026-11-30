@@ -20,3 +20,8 @@ GeminiHTTPParseResult GeminiHTTPParseRequest (NSMutableData* buffer, GeminiHTTPR
 
 // A complete response with Content-Length.
 NSData* GeminiHTTPResponse (NSInteger status, NSDictionary<NSString*, NSString*>* headers, NSData* body);
+
+// The longest prefix of text, ending on a whole character (composed
+// sequences such as emoji with modifiers are kept together), whose UTF-8
+// encoding fits in maxBytes.
+NSString* GeminiTruncateUTF8 (NSString* text, NSUInteger maxBytes);

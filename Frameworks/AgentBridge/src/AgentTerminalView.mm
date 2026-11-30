@@ -224,6 +224,12 @@ static NSString* HexColor (NSColor* color)
 
 - (void)launch
 {
+	BOOL isDirectory = NO;
+	if(![NSFileManager.defaultManager fileExistsAtPath:_directory isDirectory:&isDirectory] || !isDirectory)
+	{
+		_exited = YES;
+		return [self writeMessage:[NSString stringWithFormat:@"The project folder no longer exists: %@\r\nOpen the project again from its new location.", _directory.stringByAbbreviatingWithTildeInPath]];
+	}
 	_exited = NO;
 	NSDictionary* environment = _environmentProvider ? _environmentProvider() : nil;
 	_pty = [[AgentPty alloc] initWithCommand:_command directory:_directory environment:environment ?: @{ }];

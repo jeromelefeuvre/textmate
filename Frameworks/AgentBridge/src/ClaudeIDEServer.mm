@@ -408,6 +408,37 @@ static os_log_t Log ()
 
 	[_reviews[tabName] dismiss];
 
+	// A file outside the project (or a link leaving it) is confirmed first,
+	// as for Gemini. Claude gets DIFF_REJECTED when the user declines.
+	if(![path isKindOfClass:[NSString class]] || ![_context workspacePathForPath:path])
+	{
+		NSWindow* window = _context.window;
+		if(!window || ![path isKindOfClass:[NSString class]])
+			return [self respondTo:requestId on:connection texts:@[ @"DIFF_REJECTED", tabName ]];
+
+		NSAlert* alert = [NSAlert new];
+		alert.alertStyle      = NSAlertStyleWarning;
+		alert.messageText     = @"Claude wants to edit a file outside this project";
+		alert.informativeText = [NSString stringWithFormat:@"%@\n\nReview this change only if you intended to edit a file in another project.", path.stringByAbbreviatingWithTildeInPath];
+		[alert addButtonWithTitle:@"Review Change"];
+		[alert addButtonWithTitle:@"Cancel"];
+		__weak ClaudeIDEServer* weakSelf = self;
+		[alert beginSheetModalForWindow:window completionHandler:^(NSModalResponse response){
+			ClaudeIDEServer* strongSelf = weakSelf;
+			if(!strongSelf)
+				return;
+			if(response == NSAlertFirstButtonReturn)
+				[strongSelf presentDiffAtPath:path originalPath:oldPath proposed:proposed tabName:tabName requestId:requestId on:connection];
+			else
+				[strongSelf respondTo:requestId on:connection texts:@[ @"DIFF_REJECTED", tabName ]];
+		}];
+		return;
+	}
+	[self presentDiffAtPath:path originalPath:oldPath proposed:proposed tabName:tabName requestId:requestId on:connection];
+}
+
+- (void)presentDiffAtPath:(NSString*)path originalPath:(NSString*)oldPath proposed:(NSString*)proposed tabName:(NSString*)tabName requestId:(id)requestId on:(nw_connection_t)connection
+{
 	// Claude computed its edit against the file on disk, so that is the original.
 	NSString* original = [NSString stringWithContentsOfFile:oldPath encoding:NSUTF8StringEncoding error:nil] ?: @"";
 	AgentDiffReview* review = [[AgentDiffReview alloc] initWithPath:path originalContents:original proposedContents:proposed title:@"Claude" context:_context];
