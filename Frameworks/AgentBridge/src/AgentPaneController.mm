@@ -441,9 +441,13 @@ static NSSet<NSString*>* InstalledCommands ()
 
 	if(agent.kind == AgentPaneAgentKindTerminal)
 	{
-		NSDictionary* environment = self.environmentProvider ? self.environmentProvider(agent.identifier) : @{ };
 		NSString* directory = _context.workspaceFolders.firstObject ?: NSHomeDirectory();
-		tab.terminal = [[AgentTerminalView alloc] initWithCommand:agent.command directory:directory environment:environment ?: @{ }];
+		NSString* identifier = agent.identifier;
+		__weak AgentPaneController* weakSelf = self;
+		tab.terminal = [[AgentTerminalView alloc] initWithCommand:agent.command directory:directory environmentProvider:^NSDictionary*{
+			AgentPaneController* strongSelf = weakSelf;
+			return strongSelf.environmentProvider ? strongSelf.environmentProvider(identifier) : @{ };
+		}];
 		tab.view     = tab.terminal;
 	}
 	else if(agent.kind == AgentPaneAgentKindAnthropic && !AgentKeychainAnthropicAPIKey() && !NSProcessInfo.processInfo.environment[@"ANTHROPIC_API_KEY"].length)

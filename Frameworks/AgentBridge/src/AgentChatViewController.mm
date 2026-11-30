@@ -426,9 +426,19 @@
 	// part of a multi-file operation when one diff cannot be reconstructed.
 	NSMutableArray<NSDictionary*>* reviews = [NSMutableArray arrayWithCapacity:diffs.count];
 	NSMutableSet<NSString*>* paths = [NSMutableSet set];
+	NSMutableArray<NSString*>* outsidePaths = [NSMutableArray array];
 	for(NSDictionary* diff in diffs)
 	{
-		NSString* path = [diff[@"path"] isKindOfClass:[NSString class]] ? [_context workspacePathForPath:diff[@"path"]] : nil;
+		NSString* requested = [diff[@"path"] isKindOfClass:[NSString class]] ? diff[@"path"] : nil;
+		NSString* path = requested ? [_context workspacePathForPath:requested] : nil;
+		if(requested.length && !path)
+		{
+			// Outside the project (or a link leaving it): still reviewed as a
+			// diff, after an explicit warning.
+			NSString* base = _context.workspaceFolders.firstObject ?: NSHomeDirectory();
+			path = (requested.isAbsolutePath ? requested : [base stringByAppendingPathComponent:requested]).stringByStandardizingPath;
+			[outsidePaths addObject:path];
+		}
 		if(!path || [paths containsObject:path])
 			return [self agentSession:session requestPermissionFor:title options:options completion:completion];
 		[paths addObject:path];
@@ -442,7 +452,35 @@
 		[reviews addObject:@{ @"path": path, @"original": original, @"proposed": proposed }];
 	}
 
-	[self showPermissionReviews:reviews index:0 agentName:session.agentName options:options completion:completion];
+	if(!outsidePaths.count)
+		return [self showPermissionReviews:reviews index:0 agentName:session.agentName options:options completion:completion];
+
+	NSMutableArray* shown = [NSMutableArray array];
+	for(NSString* path in outsidePaths)
+		[shown addObject:path.stringByAbbreviatingWithTildeInPath];
+
+	NSAlert* alert = [NSAlert new];
+	alert.alertStyle      = NSAlertStyleWarning;
+	alert.messageText     = [NSString stringWithFormat:@"%@ wants to edit %@ outside this project", session.agentName, outsidePaths.count == 1 ? @"a file" : @"files"];
+	alert.informativeText = [NSString stringWithFormat:@"%@\n\nReview this change only if you intended to edit a file in another place.", [shown componentsJoinedByString:@"\n"]];
+	[alert addButtonWithTitle:@"Review Change"];
+	NSButton* cancel = [alert addButtonWithTitle:@"Reject"];
+	cancel.keyEquivalent = @"\e";
+
+	NSString* agentName = session.agentName;
+	__weak AgentChatViewController* weakSelf = self;
+	_permissionAlert = alert;
+	[alert beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse response){
+		AgentChatViewController* strongSelf = weakSelf;
+		if(strongSelf && strongSelf->_permissionAlert == alert)
+			strongSelf->_permissionAlert = nil;
+		if(response == NSAlertFirstButtonReturn && strongSelf)
+			[strongSelf showPermissionReviews:reviews index:0 agentName:agentName options:options completion:completion];
+		else if(response == NSAlertSecondButtonReturn)
+			completion(AcpPermissionOptionForOutcome(options, NO));
+		else
+			completion(nil); // the sheet was ended because the turn stopped
+	}];
 }
 
 - (void)showPermissionReviews:(NSArray<NSDictionary*>*)reviews index:(NSUInteger)index agentName:(NSString*)agentName options:(NSArray<NSDictionary*>*)options completion:(void(^)(NSString* optionId))completion

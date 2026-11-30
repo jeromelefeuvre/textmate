@@ -736,8 +736,15 @@ static NSString* StringArgument (NSDictionary* input, NSString* key, NSString** 
 	NSString* root   = [_context.workspaceFolders.firstObject stringByAppendingString:@"/"];
 	__weak AnthropicAgent* weakSelf = self;
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		// Both pipes at once: a full stderr pipe would otherwise block grep
+		// while we wait for stdout to end.
+		__block NSData* errors = nil;
+		dispatch_group_t group = dispatch_group_create();
+		dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+			errors = [[task.standardError fileHandleForReading] readDataToEndOfFile];
+		});
 		NSData* output = [[task.standardOutput fileHandleForReading] readDataToEndOfFile];
-		NSData* errors = [[task.standardError fileHandleForReading] readDataToEndOfFile];
+		dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
 		[task waitUntilExit];
 		dispatch_async(dispatch_get_main_queue(), ^{
 			AnthropicAgent* strongSelf = weakSelf;
@@ -750,7 +757,16 @@ static NSString* StringArgument (NSDictionary* input, NSString* key, NSString** 
 			if(task.terminationStatus == 1)
 				return completion(@"No matches.", NO);
 			if(task.terminationStatus != 0)
-				return completion([NSString stringWithFormat:@"grep failed: %@", [[NSString alloc] initWithData:errors encoding:NSUTF8StringEncoding]], YES);
+			{
+				// Unreadable files make grep exit 2 even when it found matches.
+				if(output.length == 0)
+				{
+					NSString* message = [[NSString alloc] initWithData:errors encoding:NSUTF8StringEncoding] ?: @"";
+					if(message.length > 2000)
+						message = [[message substringToIndex:2000] stringByAppendingString:@"…"];
+					return completion([NSString stringWithFormat:@"grep failed: %@", message], YES);
+				}
+			}
 
 			NSString* text = [[NSString alloc] initWithData:output encoding:NSUTF8StringEncoding] ?: @"";
 			NSMutableArray* lines = [NSMutableArray array];
@@ -826,14 +842,14 @@ static NSString* StringArgument (NSDictionary* input, NSString* key, NSString** 
 	NSString* displayPath = [self displayPath:path];
 	review.completion = ^(AgentDiffReviewOutcome outcome){
 		AnthropicAgent* strongSelf = weakSelf;
-		if(AgentDiffReview* strongReview = weakReview)
+		AgentDiffReview* strongReview = weakReview;
+		if(strongSelf && strongReview)
 			[strongSelf->_reviews removeObject:strongReview];
 		if(outcome != AgentDiffReviewAccepted)
 			return completion([NSString stringWithFormat:@"The user rejected the change to %@. Ask them what they want instead of retrying it.", displayPath], YES);
 
 		NSError* error;
-		[NSFileManager.defaultManager createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
-		if([proposed writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&error])
+		if(AgentWriteFile(path, proposed, &error))
 			completion([NSString stringWithFormat:@"The user accepted the change; %@ is saved.", displayPath], NO);
 		else
 			completion([NSString stringWithFormat:@"Writing %@ failed: %@", displayPath, error.localizedDescription], YES);

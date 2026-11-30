@@ -37,3 +37,22 @@ void test_pty_window_size_and_tty ()
 	OAK_ASSERT([output containsString:@"tty=yes"]);
 	OAK_ASSERT_EQ(status, 0);
 }
+
+// After the agent exits, the pty must not touch a descriptor it no longer
+// owns: a file opened meanwhile keeps working.
+void test_pty_exit_leaves_other_descriptors_alone ()
+{
+	for(int i = 0; i < 5; ++i)
+	{
+		int status;
+		RunUnderPty(@"printf done", 80, 24, &status);
+
+		NSString* path = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+		int fd = open(path.fileSystemRepresentation, O_RDWR|O_CREAT, 0600);
+		OAK_ASSERT(fd != -1);
+		[NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+		OAK_ASSERT_EQ(write(fd, "ok", 2), 2);
+		OAK_ASSERT_EQ(close(fd), 0);
+		unlink(path.fileSystemRepresentation);
+	}
+}

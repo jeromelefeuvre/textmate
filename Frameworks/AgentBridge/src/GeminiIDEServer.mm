@@ -520,8 +520,22 @@ static NSDictionary* ToolText (NSString* text, BOOL isError)
 	[self sendToEventStreams:event];
 }
 
+- (BOOL)hasEventStream
+{
+	for(GeminiIDEClient* client in _clients)
+	{
+		if(client.isEventStream)
+			return YES;
+	}
+	return NO;
+}
+
 - (void)sendContextUpdate
 {
+	// Computing the selection reads the whole buffer: only for a listener.
+	if(![self hasEventStream])
+		return;
+
 	NSMutableArray* openFiles = [NSMutableArray array];
 	AgentSelection* selection = _context.currentSelection;
 	if(selection.path && [NSFileManager.defaultManager fileExistsAtPath:selection.path])
@@ -534,15 +548,7 @@ static NSDictionary* ToolText (NSString* text, BOOL isError)
 		} mutableCopy];
 		if(!selection.isEmpty && selection.text.length)
 		{
-			NSString* text = selection.text;
-			if([text lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > kMaxSelectedTextBytes)
-			{
-				NSUInteger end = MIN(text.length, kMaxSelectedTextBytes);
-				while(end > 0 && [[text substringToIndex:end] lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > kMaxSelectedTextBytes)
-					end = end * 3 / 4;
-				text = [text substringWithRange:[text rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, end)]];
-			}
-			file[@"selectedText"] = text;
+			file[@"selectedText"] = GeminiTruncateUTF8(selection.text, kMaxSelectedTextBytes);
 		}
 		[openFiles addObject:file];
 	}

@@ -38,6 +38,7 @@ static void RunInLoginShell (NSString* script, NSTimeInterval timeout, void(^com
 		NSTask* task = [NSTask new];
 		task.executableURL  = [NSURL fileURLWithPath:shell];
 		task.arguments      = @[ @"-l", @"-c", script ];
+		task.currentDirectoryURL = [NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES];
 		task.standardOutput = pipe;
 		task.standardError  = pipe;
 		task.standardInput  = NSFileHandle.fileHandleWithNullDevice;
@@ -80,7 +81,7 @@ static NSMutableArray* gWaiting;
 	if(!gAgents)
 	{
 		gAgents = @[
-			[AgentInstallation agentWithIdentifier:@"claude" title:@"Claude Code" command:@"claude" installCommand:@"curl -fsSL https://claude.ai/install.sh | bash" requiresNode:NO],
+			[AgentInstallation agentWithIdentifier:@"claude" title:@"Claude Code" command:@"claude" installCommand:@"set -o pipefail; curl -fsSL https://claude.ai/install.sh | bash" requiresNode:NO],
 			[AgentInstallation agentWithIdentifier:@"gemini" title:@"Gemini CLI"  command:@"gemini" installCommand:@"npm install -g @google/gemini-cli" requiresNode:YES],
 			[AgentInstallation agentWithIdentifier:@"codex"  title:@"Codex"       command:@"codex"  installCommand:@"npm install -g @openai/codex" requiresNode:YES],
 			[AgentInstallation agentWithIdentifier:@"antigravity" title:@"Antigravity" command:@"agy" installCommand:nil requiresNode:NO],
@@ -119,7 +120,11 @@ static NSMutableArray* gWaiting;
 		[names addObject:agent.command];
 
 	NSString* script = [NSString stringWithFormat:
-		@"for c in %@; do p=$(command -v \"$c\" 2>/dev/null) || { [ \"$c\" = agy ] && [ -x \"$HOME/.gemini/bin/agy\" ] && p=\"$HOME/.gemini/bin/agy\" || continue; }; "
+		@"for c in %@; do p=$(command -v \"$c\" 2>/dev/null || true); "
+		@"if [ -z \"$p\" ]; then case \"$c\" in "
+		@"claude) [ -x \"$HOME/.local/bin/claude\" ] && p=\"$HOME/.local/bin/claude\";; "
+		@"agy) [ -x \"$HOME/.gemini/bin/agy\" ] && p=\"$HOME/.gemini/bin/agy\";; esac; fi; "
+		@"[ -n \"$p\" ] || continue; "
 		@"v=$(\"$p\" --version 2>/dev/null </dev/null | head -n 1); "
 		@"printf '%%s\\t%%s\\t%%s\\n' \"$c\" \"$p\" \"$v\"; done", [names componentsJoinedByString:@" "]];
 

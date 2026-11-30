@@ -225,3 +225,18 @@ static BOOL IsInsideFolder (NSString* path, NSString* folder)
 	return nil;
 }
 @end
+
+BOOL AgentWriteFile (NSString* path, NSString* contents, NSError** error)
+{
+	NSFileManager* fm = NSFileManager.defaultManager;
+	NSString* target = path.stringByResolvingSymlinksInPath; // the link's target, when path is a link
+	NSDictionary* attributes = [fm attributesOfItemAtPath:target error:nil];
+
+	[fm createDirectoryAtPath:target.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+	if(![contents writeToFile:target atomically:YES encoding:NSUTF8StringEncoding error:error])
+		return NO;
+
+	if(NSNumber* permissions = attributes[NSFilePosixPermissions])
+		[fm setAttributes:@{ NSFilePosixPermissions: permissions } ofItemAtPath:target error:nil];
+	return YES;
+}

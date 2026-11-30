@@ -76,18 +76,30 @@ static NSInteger const kProtocolVersion = 1;
 		return;
 
 	NSString* cwd = _context.workspaceFolders.firstObject ?: NSHomeDirectory();
+	BOOL isDirectory = NO;
+	if(![NSFileManager.defaultManager fileExistsAtPath:cwd isDirectory:&isDirectory] || !isDirectory)
+		return [_whenReady removeAllObjects], [self fail:[NSString stringWithFormat:@"The project folder no longer exists: %@\nOpen the project again from its new location.", cwd.stringByAbbreviatingWithTildeInPath]];
 	_cwd = cwd;
 	_connection = [[AcpConnection alloc] initWithCommand:_command directory:cwd];
 
+	// Callbacks from a connection that has been replaced (stop, then start
+	// again) are dropped: its process exiting must not end the new one.
 	__weak AcpClient* weakSelf = self;
+	__weak AcpConnection* weakConnection = _connection;
 	_connection.requestHandler = ^(NSString* method, NSDictionary* params, AcpResponseHandler respond){
-		[weakSelf handleRequest:method params:params respond:respond];
+		AcpClient* strongSelf = weakSelf;
+		if(strongSelf && weakConnection && strongSelf->_connection == weakConnection)
+			[strongSelf handleRequest:method params:params respond:respond];
 	};
 	_connection.notificationHandler = ^(NSString* method, NSDictionary* params){
-		[weakSelf handleNotification:method params:params];
+		AcpClient* strongSelf = weakSelf;
+		if(strongSelf && weakConnection && strongSelf->_connection == weakConnection)
+			[strongSelf handleNotification:method params:params];
 	};
 	_connection.terminationHandler = ^(int status, NSString* stderrTail){
-		[weakSelf connectionDidTerminate:status stderr:stderrTail];
+		AcpClient* strongSelf = weakSelf;
+		if(strongSelf && weakConnection && strongSelf->_connection == weakConnection)
+			[strongSelf connectionDidTerminate:status stderr:stderrTail];
 	};
 
 	NSError* error;
@@ -506,14 +518,14 @@ static NSString* TextOfContent (id content)
 	__weak AgentDiffReview* weakReview = review;
 	review.completion = ^(AgentDiffReviewOutcome outcome){
 		AcpClient* strongSelf = weakSelf;
-		if(AgentDiffReview* strongReview = weakReview)
+		AgentDiffReview* strongReview = weakReview;
+		if(strongSelf && strongReview)
 			[strongSelf->_reviews removeObject:strongReview];
 		if(outcome != AgentDiffReviewAccepted)
 			return respond(nil, @{ @"code": @(-32000), @"message": @"The user rejected this edit" });
 
 		NSError* error;
-		[NSFileManager.defaultManager createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
-		if([proposed writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&error])
+		if(AgentWriteFile(path, proposed, &error))
 			respond(@{ }, nil);
 		else
 			respond(nil, @{ @"code": @(-32603), @"message": error.localizedDescription ?: @"Write failed" });

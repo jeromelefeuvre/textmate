@@ -121,6 +121,8 @@ static char* CopyString (NSString* string)
 
 - (void)readAvailableData
 {
+	if(_master == -1)
+		return; // already closed: the descriptor number may belong to someone else now
 	char buffer[65536];
 	NSMutableData* data = [NSMutableData data];
 	while(true)
@@ -135,10 +137,14 @@ static char* CopyString (NSString* string)
 			continue;
 		if(len == 0 || (len < 0 && errno != EAGAIN))
 		{
-			// EIO: every process holding the terminal is gone.
+			// EIO: every process holding the terminal is gone. The read
+			// source's cancel handler closes the descriptor; forget it now.
 			if(_readSource)
 				dispatch_source_cancel(_readSource);
+			else
+				close(_master);
 			_readSource = nil;
+			_master     = -1;
 		}
 		break;
 	}
