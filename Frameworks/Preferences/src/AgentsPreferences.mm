@@ -34,8 +34,17 @@ static NSTextField* HelpLabel (NSString* text)
 	NSButton* _removeKeyButton;
 	NSArray<AgentInstallRow*>* _installRows;
 	NSTextField* _nodeHint;
+	NSGridRow* _nodeHintRow;
 	NSButton* _checkAgainButton;
 }
+@end
+
+// Top-down coordinates, so the pane starts scrolled to its first row.
+@interface AgentsPreferencesDocumentView : NSView
+@end
+
+@implementation AgentsPreferencesDocumentView
+- (BOOL)isFlipped { return YES; }
 @end
 
 @implementation AgentsPreferences
@@ -147,7 +156,9 @@ static NSTextField* HelpLabel (NSString* text)
 	NSGridView* gridView = [NSGridView gridViewWithViews:gridRows];
 
 	NSUInteger first = agentGridRows.count;
-	self.view = OakSetupGridViewWithSeparators(gridView, { first, first + 5, first + 7, first + 11 });
+	NSView* content = OakSetupGridViewWithSeparators(gridView, { first, first + 5, first + 7, first + 11 });
+	_nodeHintRow = [gridView cellForView:_nodeHint].row; // hidden rows take no space, hidden views do
+	self.view = [self scrollingViewWithContent:content];
 
 	[claudeCheckBox bind:NSValueBinding toObject:self withKeyPath:@"claudeIDEServerEnabled" options:nil];
 	[geminiCheckBox bind:NSValueBinding toObject:self withKeyPath:@"geminiIDEServerEnabled" options:nil];
@@ -158,6 +169,54 @@ static NSTextField* HelpLabel (NSString* text)
 	[self updateInstallRows];
 	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(installationsDidChange:) name:AgentInstallationsDidChangeNotification object:nil];
 	[AgentInstallations checkWithCompletion:^{ [self updateInstallRows]; }];
+}
+
+// The pane is taller than many screens: it scrolls, and the window can be
+// resized to show more of it.
+- (NSView*)scrollingViewWithContent:(NSView*)content
+{
+	NSSize fitting = content.fittingSize;
+
+	NSView* document = [AgentsPreferencesDocumentView new];
+	document.translatesAutoresizingMaskIntoConstraints = NO;
+	content.translatesAutoresizingMaskIntoConstraints = NO;
+	[document addSubview:content];
+
+	NSScrollView* scrollView = [NSScrollView new];
+	scrollView.hasVerticalScroller   = YES;
+	scrollView.hasHorizontalScroller = NO;
+	scrollView.autohidesScrollers    = YES;
+	scrollView.drawsBackground       = NO;
+	scrollView.borderType            = NSNoBorder;
+	scrollView.documentView          = document;
+	scrollView.translatesAutoresizingMaskIntoConstraints = NO;
+
+	NSRect screen = (NSScreen.mainScreen ?: NSScreen.screens.firstObject).visibleFrame;
+	CGFloat height = MIN(fitting.height, MAX(320, NSHeight(screen) - 200));
+	NSView* view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, fitting.width, height)];
+	[view addSubview:scrollView];
+
+	[NSLayoutConstraint activateConstraints:@[
+		[scrollView.leadingAnchor constraintEqualToAnchor:view.leadingAnchor],
+		[scrollView.trailingAnchor constraintEqualToAnchor:view.trailingAnchor],
+		[scrollView.topAnchor constraintEqualToAnchor:view.topAnchor],
+		[scrollView.bottomAnchor constraintEqualToAnchor:view.bottomAnchor],
+
+		[content.leadingAnchor constraintEqualToAnchor:document.leadingAnchor],
+		[content.trailingAnchor constraintEqualToAnchor:document.trailingAnchor],
+		[content.topAnchor constraintEqualToAnchor:document.topAnchor],
+		[content.bottomAnchor constraintEqualToAnchor:document.bottomAnchor],
+		[document.widthAnchor constraintEqualToAnchor:scrollView.contentView.widthAnchor],
+
+		[view.widthAnchor constraintGreaterThanOrEqualToConstant:fitting.width],
+		[view.heightAnchor constraintGreaterThanOrEqualToConstant:MIN(fitting.height, 320)],
+	]];
+	return view;
+}
+
+- (BOOL)isResizable
+{
+	return YES; // taller than many screens: it scrolls and the window can grow
 }
 
 - (void)dealloc
@@ -226,6 +285,7 @@ static NSTextField* HelpLabel (NSString* text)
 
 	BOOL nodeMissing = checked && !AgentInstallations.nodeInstalled;
 	_nodeHint.hidden = !nodeMissing;
+	_nodeHintRow.hidden = !nodeMissing;
 	_checkAgainButton.enabled = checked && !busy;
 }
 
