@@ -1,11 +1,11 @@
 # Feature : Antigravity (`agy`) dans le panneau d'agents
 
-Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit `8e56211f`.
+Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit `d5618653`.
 Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ## Ce qui existe déjà sur la branche
 
-11 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
+16 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
 
 ### Historique
 
@@ -21,7 +21,12 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 | `c21c8abb` | Ajouter les onglets au panneau |
 | `6394d0c5` | Installer les agents depuis les Préférences et connecter Gemini CLI en mode IDE |
 | `fe5e2b28` | Ajouter Antigravity comme agent ACP : revue des éditions, modèle et mode, historique et reprise des sessions |
-| `8e56211f` | Revue ACP séquentielle multi-fichiers et confirmation Gemini hors projet |
+| `f0548f36` | Revue ACP séquentielle multi-fichiers et confirmation Gemini hors projet |
+| `d8c7df1c` | Revue de code (high) : six correctifs importants (voir « Revue de code ») |
+| `b1d588d4` | Détecter Claude Code dans son emplacement d'installation natif |
+| `1d04148e` | Correctifs mineurs de la revue, confirmation hors projet pour Claude et ACP, dossier de projet disparu |
+| `8e0dbb3d` | Préférences → Agents : l'onglet défile et la fenêtre est redimensionnable |
+| `d5618653` | Ignorer `.serena/` et `graphify-out/` |
 
 ### Architecture
 
@@ -57,14 +62,35 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 - Le choix de modèle/mode et l'historique/reprise ACP sont implémentés. Les sessions Antigravity réelles ont affiché deux diffs successives; accepter la première puis refuser la seconde modifie le premier fichier seulement. C'est le comportement attendu lorsque l'agent envoie deux demandes de permission séparées : un refus ne revient pas sur une modification déjà acceptée.
 - `AcpPermissionDiffs` gère aussi plusieurs blocs diff dans une même demande ACP : TextMate prévalide toutes les propositions puis les montre une par une. L'opération est autorisée seulement après acceptation de toutes les diffs de cette même demande; refus ou fermeture annule cette demande. L'essai Antigravity observé a envoyé deux demandes séparées, il ne valide donc pas le cas d'un seul appel ACP contenant plusieurs blocs.
 - Pour Gemini hors projet, un client MCP local a appelé `openDiff`; l'avertissement puis l'ouverture de la diff ont été validés. Cela ne nécessite pas Gemini CLI ni une clé API.
+- **Fichiers hors projet, tous agents** (`1d04148e`) : Claude Code (`openDiff` du serveur IDE) et les agents ACP (Antigravity compris) affichent aussi un avertissement « … wants to edit a file outside this project » avant la diff. Côté ACP, une diff hors projet est désormais reconstruite et revue ; avant, TextMate retombait sur l'alerte Allow/Deny sans signaler le chemin. Refuser répond `DIFF_REJECTED` (Claude) ou l'option `reject` (ACP).
+- **Limite des modes Antigravity :** en mode « Accept edits » ou « Auto », `agy` écrit sans envoyer `session/request_permission`; TextMate ne voit alors ni diff ni avertissement. La revue ne s'applique qu'en mode « Default ».
 - **Limite Gemini :** l'avertissement concerne uniquement une proposition passée par l'outil MCP TextMate `openDiff`. L'outil natif Gemini CLI `File` écrit directement et contourne le serveur IDE; TextMate ne peut pas intercepter ce chemin avec l'intégration actuelle. Le vrai Gemini CLI n'a pas été testé, car le compte Google gratuit ne le prend plus en charge et l'utilisateur n'a pas de clé API.
 - Claude Code par `/ide`, sélection, diffs, ACP factice, onglets, sessions par onglet, restauration du panneau et installation depuis les Préférences ont été validés au cours du travail.
 - Chat Anthropic contre la vraie API et Codex n'ont pas été validés manuellement.
+- Dossier de projet supprimé ou déplacé : les agents ACP et en terminal affichent « The project folder no longer exists » au lieu de l'erreur de lancement brute.
+- Préférences → Agents est plus haut que beaucoup d'écrans : l'onglet défile et la fenêtre se redimensionne (`8e0dbb3d`). La ligne d'aide Node.js est masquée avec sa ligne de grille quand npm est présent.
 - Une compilation a signalé des warnings préexistants dans des fichiers hors de ce changement (tableaux variables C++, API AppKit dépréciée, variable inutilisée). Un warning de capture forte introduit dans la revue ACP a été corrigé; les fichiers ObjC++ modifiés ont ensuite compilé sans ce warning.
 
 ### Tests automatisés
 
-La suite `AgentBridge_test` avait précédemment passé avec 35 tests. Le commit `8e56211f` n'a pas été suivi d'une nouvelle exécution complète de cette suite; les vérifications les plus récentes ont été la compilation des fichiers modifiés et les tests manuels ci-dessus.
+`AgentBridge_test` : 41 tests, tous passés au commit `1d04148e` (`build/Frameworks/AgentBridge/AgentBridge_tests --no-parallel -v`). Fichiers : `t_agent_diff.cc`, `t_anthropic_support.mm`, `t_agent_pty.mm` (dont un test qui vérifie qu'un descripteur ouvert après la fin d'un agent n'est pas touché), `t_gemini_http.mm` (dont `GeminiTruncateUTF8`), `t_agent_write_file.mm` (lien symbolique suivi, permissions conservées, dossiers créés) et `t_acp_permission.mm` (extraction et reconstruction des diffs ACP).
+
+### Revue de code
+
+Une revue `/code-review` (niveau high) de toute la branche a relevé 10 points, tous corrigés :
+
+| Point | Correctif |
+|---|---|
+| `AgentPty` : descripteur du pty fermé deux fois, lecture sur un fd réutilisé | le descripteur est oublié dès sa fermeture (`d8c7df1c`) |
+| `GeminiIDEServer` : sélection (copie du buffer entier) calculée à chaque mouvement du curseur, même sans Gemini | calcul seulement si un flux d'événements est ouvert (`d8c7df1c`) |
+| Panneau : environnement (port IDE) figé à la création de l'onglet | demandé à chaque lancement, relance avec Entrée comprise (`d8c7df1c`) |
+| `AcpClient` : la fin d'une ancienne connexion détruisait la nouvelle | rappels ignorés pour une connexion remplacée (`d8c7df1c`) |
+| `search_files` : blocage 30 s quand stderr de grep remplit son tampon | lecture des deux sorties en parallèle, résultats gardés si grep sort en 2 (`d8c7df1c`) |
+| Écriture atomique : lien symbolique remplacé, permissions perdues | `AgentWriteFile` suit le lien et rétablit les permissions (`d8c7df1c`) |
+| `strongSelf->` sans test de nil dans les fins de revue | vérification ajoutée (`1d04148e`) |
+| `ClaudeIDEServer openDiff` sans contrôle hors projet | avertissement comme pour Gemini (`1d04148e`) |
+| Largeur du panneau enregistrée au redimensionnement de la fenêtre | enregistrée seulement au glissement du séparateur (`1d04148e`) |
+| Troncature de la sélection Gemini au-delà de 16 Ko | `GeminiTruncateUTF8`, coupe exacte sur une frontière de caractère (`1d04148e`) |
 
 ## Pourquoi
 
