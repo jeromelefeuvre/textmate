@@ -34,10 +34,12 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 - (NSImage*)iconOfSize:(CGFloat)size
 {
 	static NSDictionary<NSString*, NSArray<NSString*>*>* const bundleIdentifiers = @{
+		@"claude":        @[ @"com.anthropic.claudefordesktop" ],
 		@"claude-acp":    @[ @"com.anthropic.claudefordesktop" ],
 		@"codex":         @[ @"com.openai.codex", @"com.openai.chat" ],
 	};
 	static NSDictionary<NSString*, NSString*>* const symbols = @{
+		@"claude":        @"asterisk",
 		@"claude-acp":    @"asterisk",
 		@"codex":         @"chevron.left.forwardslash.chevron.right",
 	};
