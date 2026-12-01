@@ -5,6 +5,7 @@
 #import "AcpPermissionSupport.h"
 #import "AnthropicSupport.h"
 #import "AcpClient.h"
+#import "AgentMarkdown.h"
 
 // A label drawn over the message box that lets clicks through to it.
 @interface AgentPassThroughLabel : NSTextField
@@ -62,6 +63,10 @@
 	BOOL _lastWasThought;
 	BOOL _lastWasUser;
 	BOOL _atLineStart;
+	NSUInteger _replyStart;       // where the agent reply being streamed starts in the transcript, NSNotFound when none
+	NSMutableString* _replyText;  // its Markdown so far
+	BOOL _replyRenderScheduled;
+	NSTextBlock* _userBlock;      // background of the user's message being shown
 	NSAlert* _permissionAlert;
 	AgentDiffReview* _permissionReview;
 	NSArray<NSDictionary*>* _configOptions;
@@ -101,6 +106,7 @@ static BOOL IsQuotaMessage (NSString* message)
 	{
 		_context     = context;
 		_atLineStart = YES;
+		_replyStart  = NSNotFound;
 		_client      = session;
 		_client.delegate = self;
 	}
@@ -487,10 +493,59 @@ static BOOL IsQuotaMessage (NSString* message)
 // = Transcript =
 // ==============
 
+- (BOOL)isScrolledToBottom
+{
+	NSScrollView* scrollView = self.transcript.enclosingScrollView;
+	return NSMaxY(scrollView.contentView.bounds) >= NSHeight(self.transcript.frame) - 20;
+}
+
+// The agent's reply is kept as Markdown and rendered again (at most once per
+// run loop pass) as it streams in; anything else appended ends it.
+- (void)appendReplyText:(NSString*)text
+{
+	if(_replyStart == NSNotFound)
+	{
+		_replyStart = self.transcript.textStorage.length;
+		_replyText  = [NSMutableString string];
+	}
+	[_replyText appendString:text];
+	if(_replyRenderScheduled)
+		return;
+	_replyRenderScheduled = YES;
+	dispatch_async(dispatch_get_main_queue(), ^{
+		[self renderReply];
+	});
+}
+
+- (void)renderReply
+{
+	_replyRenderScheduled = NO;
+	if(_replyStart == NSNotFound)
+		return;
+	NSTextStorage* storage = self.transcript.textStorage;
+	BOOL atBottom = self.isScrolledToBottom;
+	NSAttributedString* rendered = AgentMarkdownAttributedString(_replyText, [NSFont systemFontOfSize:NSFont.systemFontSize]);
+	[storage replaceCharactersInRange:NSMakeRange(_replyStart, storage.length - _replyStart) withAttributedString:rendered];
+	self.welcome.hidden = YES;
+	_atLineStart = _replyText.length == 0 || [_replyText hasSuffix:@"\n"];
+	if(atBottom)
+		[self.transcript scrollRangeToVisible:NSMakeRange(storage.length, 0)];
+}
+
+- (void)endReply
+{
+	if(_replyStart == NSNotFound)
+		return;
+	[self renderReply];
+	_replyStart = NSNotFound;
+	_replyText  = nil;
+}
+
 - (void)append:(NSString*)text attributes:(NSDictionary*)attributes
 {
 	if(!text.length)
 		return;
+	[self endReply];
 	NSTextStorage* storage = self.transcript.textStorage;
 	NSScrollView* scrollView = self.transcript.enclosingScrollView;
 	BOOL atBottom = NSMaxY(scrollView.contentView.bounds) >= NSHeight(self.transcript.frame) - 20;
@@ -513,7 +568,30 @@ static BOOL IsQuotaMessage (NSString* message)
 - (NSDictionary*)bodyAttributes   { return @{ NSFontAttributeName: [NSFont systemFontOfSize:NSFont.systemFontSize], NSForegroundColorAttributeName: NSColor.textColor }; }
 - (NSDictionary*)thoughtAttributes { return @{ NSFontAttributeName: [NSFont systemFontOfSize:NSFont.smallSystemFontSize], NSForegroundColorAttributeName: NSColor.tertiaryLabelColor }; }
 - (NSDictionary*)metaAttributes    { return @{ NSFontAttributeName: [NSFont systemFontOfSize:NSFont.smallSystemFontSize weight:NSFontWeightMedium], NSForegroundColorAttributeName: NSColor.secondaryLabelColor }; }
-- (NSDictionary*)userAttributes    { return @{ NSFontAttributeName: [NSFont systemFontOfSize:NSFont.systemFontSize weight:NSFontWeightSemibold], NSForegroundColorAttributeName: NSColor.controlAccentColor }; }
+// The user's messages sit in a shaded block, inset from the left.
+- (NSDictionary*)userAttributes
+{
+	if(!_userBlock)
+	{
+		_userBlock = [NSTextBlock new];
+		_userBlock.backgroundColor = NSColor.quaternarySystemFillColor;
+		[_userBlock setValue:100 type:NSTextBlockPercentageValueType forDimension:NSTextBlockWidth]; // a block without a width is as narrow as a letter
+		[_userBlock setWidth:8 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding];
+		[_userBlock setWidth:8 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockMargin edge:NSMinYEdge];
+		[_userBlock setWidth:8 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockMargin edge:NSMaxYEdge];
+		[_userBlock setWidth:32 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockMargin edge:NSMinXEdge];
+	}
+	NSMutableParagraphStyle* style = [NSMutableParagraphStyle new];
+	style.textBlocks = @[ _userBlock ];
+	return @{ NSFontAttributeName: [NSFont systemFontOfSize:NSFont.systemFontSize], NSForegroundColorAttributeName: NSColor.textColor, NSParagraphStyleAttributeName: style };
+}
+
+- (void)appendUserMessage:(NSString*)text
+{
+	_userBlock = nil; // a block of its own
+	[self appendBlock:text attributes:[self userAttributes]];
+	_lastWasUser = NO;
+}
 - (NSDictionary*)errorAttributes   { return @{ NSFontAttributeName: [NSFont systemFontOfSize:NSFont.smallSystemFontSize], NSForegroundColorAttributeName: NSColor.systemRedColor }; }
 
 // ===========
@@ -535,7 +613,7 @@ static BOOL IsQuotaMessage (NSString* message)
 		return;
 
 	[self setMessage:@""];
-	[self appendBlock:[@"\n" stringByAppendingString:text] attributes:[self userAttributes]];
+	[self appendUserMessage:text];
 	[_client sendPrompt:text includeSelection:self.includeSelection.state == NSControlStateValueOn];
 }
 
@@ -580,13 +658,20 @@ static BOOL IsQuotaMessage (NSString* message)
 	if(isThought != _lastWasThought && !_atLineStart)
 		[self append:@"\n" attributes:[self bodyAttributes]];
 	_lastWasThought = isThought;
-	[self append:text attributes:isThought ? [self thoughtAttributes] : [self bodyAttributes]];
+	if(isThought)
+		[self append:text attributes:[self thoughtAttributes]];
+	else
+		[self appendReplyText:text];
 }
 
 - (void)agentSession:(id <AgentSession>)session didReceiveUserText:(NSString*)text isFirstChunk:(BOOL)isFirstChunk
 {
 	if(isFirstChunk)
-		[self appendBlock:@"You:" attributes:[self userAttributes]];
+	{
+		_userBlock = nil;
+		if(!_atLineStart)
+			[self append:@"\n" attributes:[self bodyAttributes]];
+	}
 	[self append:text attributes:[self userAttributes]];
 	_lastWasUser = YES;
 }
@@ -703,6 +788,8 @@ static BOOL IsQuotaMessage (NSString* message)
 - (void)resumeSessionFromMenu:(NSMenuItem*)sender
 {
 	NSDictionary* session = sender.representedObject;
+	_replyStart = NSNotFound;
+	_replyText  = nil;
 	[self.transcript.textStorage setAttributedString:[NSAttributedString new]];
 	[self updateWelcome];
 	_atLineStart = YES;

@@ -1,11 +1,11 @@
 # Feature : Antigravity (`agy`) dans le panneau d'agents
 
-Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Give Gemini CLI its icon in the agent pane ».
+Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Render agent replies as Markdown ».
 Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ## Ce qui existe déjà sur la branche
 
-27 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
+28 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
 
 ### Historique
 
@@ -37,7 +37,8 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 | `18b8d45b` | Icône de Claude Code |
 | `6aa17422` | Icône de Claude (API key) |
 | `9480a50c` | Icône de Antigravity |
-| (ce commit) | Icône de Gemini CLI |
+| `fbb5ddeb` | Icône de Gemini CLI |
+| (ce commit) | Réponses des agents en Markdown, messages de l'utilisateur dans un bloc grisé |
 
 ### Architecture
 
@@ -84,11 +85,12 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 - Point d'attention validé par l'utilisateur : rebond du Dock quand Claude Code demande une permission depuis une autre application, point sur l'onglet Claude Code en arrière-plan avec la fenêtre de diff.
 - Nouvelle zone de saisie et écran d'accueil validés par l'utilisateur sur des onglets Antigravity, y compris restaurés à la réouverture. L'alerte de quota n'a pas pu être déclenchée.
 - Codex par l'adaptateur ACP validé par l'utilisateur (chat et revue de diff). L'adaptateur Claude (`@agentclientprotocol/claude-agent-acp`) a ensuite été intégré comme « Claude (chat) » et validé par l'utilisateur (voir section 8).
+- Rendu Markdown du chat validé par l'utilisateur dans un onglet Codex, après correction de la largeur des blocs.
 - Une compilation a signalé des warnings préexistants dans des fichiers hors de ce changement (tableaux variables C++, API AppKit dépréciée, variable inutilisée). Un warning de capture forte introduit dans la revue ACP a été corrigé; les fichiers ObjC++ modifiés ont ensuite compilé sans ce warning.
 
 ### Tests automatisés
 
-`AgentBridge_test` : 42 tests, tous passés (`build/Frameworks/AgentBridge/AgentBridge_tests --no-parallel -v`). Fichiers : `t_agent_diff.cc`, `t_anthropic_support.mm`, `t_agent_pty.mm` (dont un test qui vérifie qu'un descripteur ouvert après la fin d'un agent n'est pas touché), `t_gemini_http.mm` (dont `GeminiTruncateUTF8`), `t_agent_write_file.mm` (lien symbolique suivi, permissions conservées, dossiers créés, et `test_mention_text` pour la référence `@chemin#L5-10`) et `t_acp_permission.mm` (extraction et reconstruction des diffs ACP).
+`AgentBridge_test` : 49 tests, tous passés (`build/Frameworks/AgentBridge/AgentBridge_tests --no-parallel -v`). Fichiers : `t_agent_diff.cc`, `t_anthropic_support.mm`, `t_agent_pty.mm` (dont un test qui vérifie qu'un descripteur ouvert après la fin d'un agent n'est pas touché), `t_gemini_http.mm` (dont `GeminiTruncateUTF8`), `t_agent_write_file.mm` (lien symbolique suivi, permissions conservées, dossiers créés, et `test_mention_text` pour la référence `@chemin#L5-10`) `t_acp_permission.mm` (extraction et reconstruction des diffs ACP) et `t_agent_markdown.mm` (une ligne par ligne source, styles en ligne, liens, titres et listes, blocs de code, bloc non fermé, largeur d'un bloc de code mesurée par la mise en page).
 
 ### Revue de code
 
@@ -216,6 +218,14 @@ Scripts de sonde utilisés (à recréer si besoin, ils étaient dans un scratchp
 - Sans agent terminal installé, l'agent par défaut se rabat sur Antigravity puis Codex.
 - « Claude (chat) » (`AgentPaneAgent.claudeACPAgent`, identifiant `claude-acp`) lance `npx -y @agentclientprotocol/claude-agent-acp` dans le chat. Il est proposé si `claude` et npm sont installés ; une erreur de session suggère `claude` puis `/login`. Claude Code reste dans le terminal à côté : il porte l'intégration IDE (`openDiff`, sélection), le hook de notification et la référence ⌥⌘K tapée dans sa saisie.
 - **Réserve :** l'adaptateur repose sur le Claude Agent SDK et réutilise la connexion de Claude Code. Les conditions du SDK interdisent à un produit tiers d'offrir la connexion claude.ai sans accord d'Anthropic : acceptable pour l'usage personnel de l'utilisateur, à revoir (clé API, ou retrait de l'entrée) avant toute distribution de TextMate.
+
+### 9. Réponses en Markdown — terminé
+
+- Tous les onglets chat. `AgentMarkdownAttributedString` (`AgentMarkdown.mm`) rend ligne par ligne : titres, listes à puces et numérotées (retrait des sous-listes), citations, blocs de code délimités (fond gris, chasse fixe, langage en petit), séparateurs, tableaux gardés en chasse fixe. Le texte de chaque ligne passe par l'analyseur Markdown en ligne de Foundation (`NSAttributedStringMarkdownInterpretedSyntaxInlineOnlyPreservingWhitespace`) : gras, italique, code, barré, liens cliquables.
+- Le résultat a exactement une ligne par ligne source : la réponse en cours est gardée en Markdown et rendue à nouveau à chaque morceau reçu, au plus une fois par passage de la boucle d'événements (`appendReplyText:` / `renderReply`). Tout autre ajout à la conversation (pensée, outil, message) termine la réponse. Un bloc de code non fermé va jusqu'à la fin.
+- Les messages de l'utilisateur sont dans un bloc grisé décalé à gauche (`NSTextBlock`, un par message), sans « You: », y compris ceux rejoués à la reprise d'une session.
+- Piège : un `NSTextBlock` sans largeur prend celle d'une lettre (texte sur une colonne). Les blocs ont une largeur de 100 % ; marge et remplissage sont déduits par la mise en page.
+- Limites : coins droits, pas de coloration syntaxique, tableaux sans grille. Aller plus loin demanderait une vue web à la place de `NSTextView`.
 
 ## Contraintes du projet (rappel)
 
