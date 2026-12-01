@@ -25,9 +25,54 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 @property (nonatomic) NSString* identifier;
 @property (nonatomic) NSString* title;
 @property (nonatomic) NSString* command;
+- (NSImage*)iconOfSize:(CGFloat)size;
 @end
 
 @implementation AgentPaneAgent
+// The icon of the agent's app when it is installed (nothing is bundled with
+// TextMate), else a symbol.
+- (NSImage*)iconOfSize:(CGFloat)size
+{
+	static NSDictionary<NSString*, NSArray<NSString*>*>* const bundleIdentifiers = @{
+		@"claude":        @[ @"com.anthropic.claudefordesktop" ],
+		@"claude-acp":    @[ @"com.anthropic.claudefordesktop" ],
+		@"anthropic-api": @[ @"com.anthropic.claudefordesktop" ],
+		@"antigravity":   @[ @"com.google.antigravity", @"com.google.antigravity-ide" ],
+		@"codex":         @[ @"com.openai.codex", @"com.openai.chat" ],
+	};
+	static NSDictionary<NSString*, NSString*>* const symbols = @{
+		@"claude":        @"asterisk",
+		@"claude-acp":    @"asterisk",
+		@"anthropic-api": @"key",
+		@"antigravity":   @"sparkles",
+		@"gemini":        @"sparkle",
+		@"codex":         @"chevron.left.forwardslash.chevron.right",
+	};
+	static NSMutableDictionary<NSString*, NSImage*>* cache = [NSMutableDictionary dictionary];
+
+	NSString* key = [NSString stringWithFormat:@"%@-%g", _identifier, size];
+	if(NSImage* icon = cache[key])
+		return icon;
+
+	NSImage* icon = nil;
+	for(NSString* bundleIdentifier in bundleIdentifiers[_identifier])
+	{
+		if(NSURL* url = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:bundleIdentifier])
+		{
+			icon = [[NSWorkspace.sharedWorkspace iconForFile:url.path] copy];
+			break;
+		}
+	}
+	if(!icon)
+	{
+		NSImage* symbol = [NSImage imageWithSystemSymbolName:symbols[_identifier] ?: @"puzzlepiece.extension" accessibilityDescription:_title];
+		icon = [symbol imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:size - 3 weight:NSFontWeightMedium]];
+	}
+	icon.size = NSMakeSize(size, size);
+	cache[key] = icon;
+	return icon;
+}
+
 + (instancetype)agentWithIdentifier:(NSString*)identifier title:(NSString*)title command:(NSString*)command
 {
 	AgentPaneAgent* agent = [self new];
@@ -42,7 +87,7 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 	static NSArray* agents = ^{
 		NSMutableArray* result = [NSMutableArray array];
 		for(AgentInstallation* installation in AgentInstallations.agents)
-		if(![installation.identifier isEqualToString:@"antigravity"])
+		if(![installation.identifier isEqualToString:@"antigravity"] && ![installation.identifier isEqualToString:@"codex"])
 			[result addObject:[self agentWithIdentifier:installation.identifier title:installation.title command:installation.command]];
 		return result;
 	}();
@@ -57,6 +102,25 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 	NSString* path = installation.isInstalled ? installation.path : @"agy";
 	NSString* quoted = [NSString stringWithFormat:@"'%@'", [path stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"]];
 	AgentPaneAgent* agent = [self agentWithIdentifier:@"antigravity" title:@"Antigravity" command:[quoted stringByAppendingString:@" acp"]];
+	agent.kind = AgentPaneAgentKindACP;
+	return agent;
+}
+
+// Codex through the ACP adapter, in the chat view. It signs in with the
+// Codex CLI's own login (codex login), so it is offered when the CLI is
+// installed; npx needs Node.js.
++ (instancetype)codexAgent
+{
+	static AgentPaneAgent* agent = [self agentWithIdentifier:@"codex" title:@"Codex" command:@"npx -y @agentclientprotocol/codex-acp"];
+	agent.kind = AgentPaneAgentKindACP;
+	return agent;
+}
+
+// Claude through the ACP adapter (Claude Agent SDK), in the chat view,
+// next to Claude Code in the terminal. It uses Claude Code's sign-in.
++ (instancetype)claudeACPAgent
+{
+	static AgentPaneAgent* agent = [self agentWithIdentifier:@"claude-acp" title:@"Claude (chat)" command:@"npx -y @agentclientprotocol/claude-agent-acp"];
 	agent.kind = AgentPaneAgentKindACP;
 	return agent;
 }
@@ -155,6 +219,7 @@ static NSSet<NSString*>* InstalledCommands ()
 // a close button.
 @interface AgentPaneTabItemView : NSView
 @property (nonatomic) NSImageView* attentionDot;
+@property (nonatomic) NSImageView* iconView;
 @property (nonatomic) NSTextField* label;
 @property (nonatomic) NSButton* closeButton;
 @property (nonatomic, getter = isSelected) BOOL selected;
@@ -184,7 +249,14 @@ static NSSet<NSString*>* InstalledCommands ()
 		_attentionDot.contentTintColor = NSColor.controlAccentColor;
 		_attentionDot.hidden = YES;
 
-		NSStackView* stack = [NSStackView stackViewWithViews:@[ _attentionDot, _label, _closeButton ]];
+		_iconView = [NSImageView new];
+		_iconView.contentTintColor = NSColor.secondaryLabelColor;
+		[NSLayoutConstraint activateConstraints:@[
+			[_iconView.widthAnchor constraintEqualToConstant:14],
+			[_iconView.heightAnchor constraintEqualToConstant:14],
+		]];
+
+		NSStackView* stack = [NSStackView stackViewWithViews:@[ _attentionDot, _iconView, _label, _closeButton ]];
 		stack.detachesHiddenViews = YES;
 		stack.spacing    = 4;
 		stack.edgeInsets = NSEdgeInsetsMake(2, 8, 2, 4);
@@ -322,7 +394,7 @@ static NSSet<NSString*>* InstalledCommands ()
 
 - (NSArray<AgentPaneAgent*>*)allAgents
 {
-	return [AgentPaneAgent.terminalAgents arrayByAddingObjectsFromArray:@[ AgentPaneAgent.antigravityAgent, AgentPaneAgent.anthropicAgent, AgentPaneAgent.acpAgent ]];
+	return [AgentPaneAgent.terminalAgents arrayByAddingObjectsFromArray:@[ AgentPaneAgent.claudeACPAgent, AgentPaneAgent.antigravityAgent, AgentPaneAgent.codexAgent, AgentPaneAgent.anthropicAgent, AgentPaneAgent.acpAgent ]];
 }
 
 - (AgentPaneAgent*)agentWithIdentifier:(NSString*)identifier
@@ -341,7 +413,14 @@ static NSSet<NSString*>* InstalledCommands ()
 	{
 		case AgentPaneAgentKindTerminal:  return [_installed containsObject:agent.command];
 		case AgentPaneAgentKindAnthropic: return YES; // asks for a key when there is none
-		case AgentPaneAgentKindACP:       return [agent.identifier isEqualToString:@"antigravity"] ? [[InstalledCommands() allObjects] containsObject:@"agy"] : agent.command.length != 0;
+		case AgentPaneAgentKindACP:
+			if([agent.identifier isEqualToString:@"antigravity"])
+				return [InstalledCommands() containsObject:@"agy"];
+			if([agent.identifier isEqualToString:@"codex"])
+				return [InstalledCommands() containsObject:@"codex"] && AgentInstallations.nodeInstalled;
+			if([agent.identifier isEqualToString:@"claude-acp"])
+				return [InstalledCommands() containsObject:@"claude"] && AgentInstallations.nodeInstalled;
+			return agent.command.length != 0;
 	}
 	return NO;
 }
@@ -352,7 +431,7 @@ static NSSet<NSString*>* InstalledCommands ()
 	AgentPaneAgent* agent = [self agentWithIdentifier:[NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsAgentPaneAgentKey]];
 	if(agent && [self isAvailable:agent])
 		return agent;
-	for(AgentPaneAgent* candidate in AgentPaneAgent.terminalAgents)
+	for(AgentPaneAgent* candidate in [AgentPaneAgent.terminalAgents arrayByAddingObjectsFromArray:@[ AgentPaneAgent.antigravityAgent, AgentPaneAgent.codexAgent ]])
 	{
 		if([self isAvailable:candidate])
 			return candidate;
@@ -443,6 +522,7 @@ static NSSet<NSString*>* InstalledCommands ()
 		item.toolTip  = tab.needsAttention && tab.attentionMessage.length ? [NSString stringWithFormat:@"%@ — %@", item.label.stringValue, tab.attentionMessage] : item.label.stringValue;
 		item.selected = tab == _selectedTab;
 		item.attentionDot.hidden = !tab.needsAttention;
+		item.iconView.image      = [tab.agent iconOfSize:14];
 	}
 }
 
@@ -683,12 +763,28 @@ static NSSet<NSString*>* InstalledCommands ()
 		item.representedObject = agent;
 		item.enabled = available;
 	}
+	AgentPaneAgent* claudeChat = AgentPaneAgent.claudeACPAgent;
+	BOOL claudeChatAvailable = [self isAvailable:claudeChat];
+	NSMenuItem* claudeChatItem = [menu addItemWithTitle:claudeChatAvailable || !_installed ? claudeChat.title : @"Claude (chat) (not installed)" action:action keyEquivalent:@""];
+	claudeChatItem.target = self;
+	claudeChatItem.representedObject = claudeChat;
+	claudeChatItem.enabled = claudeChatAvailable;
+	claudeChatItem.toolTip = @"Claude through its ACP adapter, in TextMate's chat, signed in like Claude Code";
+
 	AgentPaneAgent* antigravity = AgentPaneAgent.antigravityAgent;
 	BOOL agyInstalled = [InstalledCommands() containsObject:@"agy"];
 	NSMenuItem* agyItem = [menu addItemWithTitle:agyInstalled ? antigravity.title : @"Antigravity (not installed)" action:action keyEquivalent:@""];
 	agyItem.target = self;
 	agyItem.representedObject = antigravity;
 	agyItem.enabled = agyInstalled;
+
+	AgentPaneAgent* codex = AgentPaneAgent.codexAgent;
+	BOOL codexAvailable = [self isAvailable:codex];
+	NSMenuItem* codexItem = [menu addItemWithTitle:codexAvailable || !_installed ? codex.title : @"Codex (not installed)" action:action keyEquivalent:@""];
+	codexItem.target = self;
+	codexItem.representedObject = codex;
+	codexItem.enabled = codexAvailable;
+	codexItem.toolTip = @"Codex through its ACP adapter, signed in with codex login";
 
 	[menu addItem:[NSMenuItem sectionHeaderWithTitle:@"In TextMate"]];
 	AgentPaneAgent* anthropic = AgentPaneAgent.anthropicAgent;
@@ -703,6 +799,12 @@ static NSSet<NSString*>* InstalledCommands ()
 	acpItem.representedObject = acp;
 	acpItem.enabled = [self isAvailable:acp];
 	acpItem.toolTip = acp.command;
+
+	for(NSMenuItem* item in menu.itemArray)
+	{
+		if([item.representedObject isKindOfClass:[AgentPaneAgent class]])
+			item.image = [(AgentPaneAgent*)item.representedObject iconOfSize:16];
+	}
 }
 
 - (void)rebuildMenu
@@ -770,7 +872,7 @@ static NSSet<NSString*>* InstalledCommands ()
 
 - (NSView*)placeholderView
 {
-	return [self messageViewWithText:@"No command-line agent found. Install Claude Code, Gemini CLI or Codex from Settings → Agents, or open a tab with + and pick Claude (API key)." buttonTitle:@"Open Settings" action:@selector(openSettings:)];
+	return [self messageViewWithText:@"No agent found. Install Claude Code, Gemini CLI or Codex from Settings → Agents, or open a tab with + and pick Claude (API key)." buttonTitle:@"Open Settings" action:@selector(openSettings:)];
 }
 
 - (NSView*)missingKeyView

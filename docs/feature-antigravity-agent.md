@@ -1,11 +1,11 @@
 # Feature : Antigravity (`agy`) dans le panneau d'agents
 
-Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Restyle the agent chat composer ».
+Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Give Gemini CLI its icon in the agent pane ».
 Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ## Ce qui existe déjà sur la branche
 
-20 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
+27 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
 
 ### Historique
 
@@ -30,7 +30,14 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 | `d13aedc9` | Mise à jour de ce document |
 | `6159f3de` | Envoyer la sélection à l'agent (⌥⌘K) |
 | `c17ca4ad` | Point sur les onglets qui demandent l'attention, rebond du Dock |
-| (ce commit) | Zone de saisie du chat façon Antigravity, écran d'accueil, alerte de quota |
+| `99a5547c` | Zone de saisie du chat façon Antigravity, écran d'accueil, alerte de quota |
+| `580af269` | Icônes des agents dans les onglets et le menu |
+| `8d32a7de` | Codex dans le chat via l'adaptateur ACP, au lieu du terminal |
+| `4e9f743b` | « Claude (chat) » via l'adaptateur ACP, à côté de Claude Code |
+| `18b8d45b` | Icône de Claude Code |
+| `6aa17422` | Icône de Claude (API key) |
+| `9480a50c` | Icône de Antigravity |
+| (ce commit) | Icône de Gemini CLI |
 
 ### Architecture
 
@@ -76,6 +83,7 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 - Envoyer la sélection à l'agent (⌥⌘K) a été validé par l'utilisateur avec un onglet Claude Code, un onglet chat et le panneau fermé.
 - Point d'attention validé par l'utilisateur : rebond du Dock quand Claude Code demande une permission depuis une autre application, point sur l'onglet Claude Code en arrière-plan avec la fenêtre de diff.
 - Nouvelle zone de saisie et écran d'accueil validés par l'utilisateur sur des onglets Antigravity, y compris restaurés à la réouverture. L'alerte de quota n'a pas pu être déclenchée.
+- Codex par l'adaptateur ACP validé par l'utilisateur (chat et revue de diff). L'adaptateur Claude (`@agentclientprotocol/claude-agent-acp`) a ensuite été intégré comme « Claude (chat) » et validé par l'utilisateur (voir section 8).
 - Une compilation a signalé des warnings préexistants dans des fichiers hors de ce changement (tableaux variables C++, API AppKit dépréciée, variable inutilisée). Un warning de capture forte introduit dans la revue ACP a été corrigé; les fichiers ObjC++ modifiés ont ensuite compilé sans ce warning.
 
 ### Tests automatisés
@@ -184,6 +192,30 @@ Scripts de sonde utilisés (à recréer si besoin, ils étaient dans un scratchp
 - Antigravity par ACP ne transmet que les modèles utilisables : ni les modèles payants (Claude, Gemini 4 Carbon/Neon, « Paid Pro » dans l'IDE) ni ceux dont le quota est atteint (Gemini 3.8 Flash). TextMate ne peut pas les afficher grisés.
 - Écran d'accueil tant que la conversation est vide : icône, « Good to see you, <prénom>. What's next? » (prénom de `NSFullUserName()`), nom de l'agent. Il est dans un conteneur au-dessus de la vue défilante, pas dans celle-ci (`NSScrollView` place elle-même ses sous-vues).
 - Alerte de quota : une erreur qui parle de quota, « resource exhausted », « rate limit », « too many requests » ou 429 s'affiche dans une carte au-dessus de la saisie (« Model quota reached », message, « Select Another Model », « Upgrade »), au lieu de la ligne rouge. Elle disparaît au changement de modèle ou d'effort. Non testée : on ne sait pas encore sous quelle forme `agy` signale un quota atteint.
+
+### 7. Icônes des agents — terminé
+
+- Chaque onglet du panneau affiche l'icône de son agent (14 pt) avant son nom ; le menu de choix de l'agent aussi (16 pt). Validé par l'utilisateur.
+- `AgentPaneAgent iconOfSize:` prend l'icône de l'application de l'agent si elle est installée (`NSWorkspace URLForApplicationWithBundleIdentifier:`), sinon un symbole SF ; aucun logo n'est intégré à TextMate. Résultat mis en cache par agent et par taille.
+- Sans correspondance, l'icône est une pièce de puzzle (`puzzlepiece.extension`) : c'est le cas de l'agent ACP personnalisé.
+- Un commit par agent ajoute sa correspondance :
+
+| Agent | Application | Symbole de repli |
+|---|---|---|
+| Codex | application Codex, sinon ChatGPT | `chevron.left.forwardslash.chevron.right` |
+| Claude (chat) | Claude.app | `asterisk` |
+| Claude Code | Claude.app (`com.anthropic.claudefordesktop`) | `asterisk` |
+| Claude (API key) | Claude.app | `key` |
+| Antigravity | Antigravity.app, sinon Antigravity IDE.app | `sparkles` |
+| Gemini CLI | aucune | `sparkle` |
+
+### 8. Codex par ACP — terminé
+
+- Ni Claude Code ni Codex n'ont de mode ACP intégré ; le projet ACP publie des adaptateurs : `@agentclientprotocol/codex-acp` et `@agentclientprotocol/claude-agent-acp` (anciennement `@zed-industries/…`).
+- Codex n'est plus un agent terminal : `AgentPaneAgent.codexAgent` (identifiant `codex`, inchangé pour les onglets restaurés) lance `npx -y @agentclientprotocol/codex-acp` dans le chat. Il est proposé si la commande `codex` est installée (l'adaptateur réutilise la connexion `codex login`, compte ChatGPT ou `OPENAI_API_KEY`) et si npm est présent. Une erreur de démarrage de session suggère `codex login`.
+- Sans agent terminal installé, l'agent par défaut se rabat sur Antigravity puis Codex.
+- « Claude (chat) » (`AgentPaneAgent.claudeACPAgent`, identifiant `claude-acp`) lance `npx -y @agentclientprotocol/claude-agent-acp` dans le chat. Il est proposé si `claude` et npm sont installés ; une erreur de session suggère `claude` puis `/login`. Claude Code reste dans le terminal à côté : il porte l'intégration IDE (`openDiff`, sélection), le hook de notification et la référence ⌥⌘K tapée dans sa saisie.
+- **Réserve :** l'adaptateur repose sur le Claude Agent SDK et réutilise la connexion de Claude Code. Les conditions du SDK interdisent à un produit tiers d'offrir la connexion claude.ai sans accord d'Anthropic : acceptable pour l'usage personnel de l'utilisateur, à revoir (clé API, ou retrait de l'entrée) avant toute distribution de TextMate.
 
 ## Contraintes du projet (rappel)
 
