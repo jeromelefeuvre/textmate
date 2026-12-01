@@ -1,11 +1,11 @@
 # Feature : Antigravity (`agy`) dans le panneau d'agents
 
-Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Name agent tabs after their session ».
+Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Scroll the agent tabs when they do not fit ».
 Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ## Ce qui existe déjà sur la branche
 
-34 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
+35 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
 
 ### Historique
 
@@ -44,7 +44,8 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 | `8402725e` | Barre d'onglets du panneau aussi haute que l'en-tête de l'explorateur |
 | `bcc69f15` | Fermer un onglet sans confirmation, même si son agent travaille |
 | `b9143ed7` | Heure d'envoi au-dessus de chaque message de l'utilisateur dans le chat |
-| (ce commit) | Onglets nommés d'après leur session, renommage par double-clic |
+| `7322246f` | Onglets nommés d'après leur session, renommage par double-clic |
+| (ce commit) | Défilement horizontal des onglets, flèches à droite |
 
 ### Architecture
 
@@ -259,6 +260,12 @@ Scripts de sonde utilisés (à recréer si besoin, ils étaient dans un scratchp
 - Claude Code : le titre de terminal qu'il pose (OSC 0/2, `term.onTitleChange` → `AgentTerminalView.titleHandler`), sans le symbole d'état devant (« ✳ Commande ls en bash »). « Claude Code » seul est ignoré. Gemini CLI garde le nom de l'agent.
 - Renommer : double-clic sur l'onglet ou clic droit → « Rename Tab… » ; Entrée valide, Échap annule, un nom vide rend le nom automatique.
 - Redémarrer un onglet efface le nom automatique, garde celui de l'utilisateur. Les noms ne sont pas gardés à la réouverture de TextMate.
+
+### 13. Défilement des onglets — terminé
+
+- Barre : [onglets qui défilent] [+] … [◀ ▶] [masquer le panneau]. Les onglets sont dans un `NSScrollView` sans barre de défilement (`AgentPaneTabScrollView`) aussi large qu'eux tant que la place suffit (contrainte de largeur à priorité 249, compression 248) ; le « + » les suit. Le « + », les flèches et le bouton de masquage ne défilent pas.
+- Flèches visibles seulement quand les onglets débordent, grisées au bout ; chacune fait apparaître l'onglet caché suivant (animation 0,15 s). Trackpad, et molette (défilement vertical converti en horizontal).
+- L'onglet sélectionné défile pour rester visible (`scrollTabVisible:`). L'état des flèches suit les changements de taille et de position (notifications de cadre et de limites).
 
 ## Contraintes du projet (rappel)
 

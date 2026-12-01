@@ -366,6 +366,29 @@ static NSSet<NSString*>* InstalledCommands ()
 }
 @end
 
+// The tabs scroll sideways when they do not fit; a mouse wheel, which only
+// scrolls vertically, scrolls them too.
+@interface AgentPaneTabScrollView : NSScrollView
+@end
+
+@implementation AgentPaneTabScrollView
+- (void)scrollWheel:(NSEvent*)anEvent
+{
+	if(anEvent.scrollingDeltaX == 0 && anEvent.scrollingDeltaY != 0)
+	{
+		NSClipView* clip = self.contentView;
+		CGFloat scale = anEvent.hasPreciseScrollingDeltas ? 1 : 10;
+		NSPoint origin = clip.bounds.origin;
+		origin.x -= anEvent.scrollingDeltaY * scale;
+		origin.x = MAX(0, MIN(origin.x, NSWidth(self.documentView.frame) - NSWidth(clip.bounds)));
+		[clip scrollToPoint:origin];
+		[self reflectScrolledClipView:clip];
+		return;
+	}
+	[super scrollWheel:anEvent];
+}
+@end
+
 // ========
 // = Pane =
 // ========
@@ -374,6 +397,9 @@ static NSSet<NSString*>* InstalledCommands ()
 {
 	AgentEditorContext* _context;
 	NSStackView* _tabStrip;
+	NSScrollView* _tabScrollView;
+	NSButton* _scrollLeftButton;
+	NSButton* _scrollRightButton;
 	NSView* _body;
 	NSMutableArray<AgentPaneTab*>* _tabs;
 	AgentPaneTab* _selectedTab;
@@ -399,9 +425,43 @@ static NSSet<NSString*>* InstalledCommands ()
 {
 	_tabStrip = [NSStackView new];
 	_tabStrip.spacing = 2;
-	_tabStrip.distribution = NSStackViewDistributionGravityAreas;
-	[_tabStrip setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
-	[_tabStrip setClippingResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+	_tabStrip.translatesAutoresizingMaskIntoConstraints = NO;
+
+	// The tabs scroll; + and the arrows stay put. The scroll view is as wide
+	// as the tabs until the row runs out of room.
+	_tabScrollView = [AgentPaneTabScrollView new];
+	_tabScrollView.drawsBackground       = NO;
+	_tabScrollView.hasHorizontalScroller = NO;
+	_tabScrollView.hasVerticalScroller   = NO;
+	_tabScrollView.verticalScrollElasticity = NSScrollElasticityNone;
+	_tabScrollView.documentView = _tabStrip;
+	NSClipView* clip = _tabScrollView.contentView;
+	[NSLayoutConstraint activateConstraints:@[
+		[_tabStrip.leadingAnchor constraintEqualToAnchor:clip.leadingAnchor],
+		[_tabStrip.topAnchor constraintEqualToAnchor:clip.topAnchor],
+		[_tabStrip.bottomAnchor constraintEqualToAnchor:clip.bottomAnchor],
+	]];
+	NSLayoutConstraint* fitTabs = [_tabScrollView.widthAnchor constraintEqualToAnchor:_tabStrip.widthAnchor];
+	fitTabs.priority = NSLayoutPriorityDefaultLow - 1;
+	fitTabs.active = YES;
+	[_tabScrollView.widthAnchor constraintLessThanOrEqualToAnchor:_tabStrip.widthAnchor].active = YES;
+	[_tabScrollView setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow - 2 forOrientation:NSLayoutConstraintOrientationHorizontal];
+	[_tabScrollView.heightAnchor constraintEqualToConstant:OakScaledUIMetric(23)].active = YES;
+	clip.postsBoundsChangedNotifications = YES;
+	_tabScrollView.postsFrameChangedNotifications = YES;
+	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(tabScrollDidChange:) name:NSViewBoundsDidChangeNotification object:clip];
+	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(tabScrollDidChange:) name:NSViewFrameDidChangeNotification object:_tabScrollView];
+	_tabStrip.postsFrameChangedNotifications = YES; // tabs added, closed or renamed
+	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(tabScrollDidChange:) name:NSViewFrameDidChangeNotification object:_tabStrip];
+
+	NSImageSymbolConfiguration* arrowConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:10 weight:NSFontWeightSemibold];
+	_scrollLeftButton = [NSButton buttonWithImage:[[NSImage imageWithSystemSymbolName:@"chevron.left" accessibilityDescription:@"Scroll tabs left"] imageWithSymbolConfiguration:arrowConfiguration] target:self action:@selector(scrollTabsLeft:)];
+	_scrollRightButton = [NSButton buttonWithImage:[[NSImage imageWithSystemSymbolName:@"chevron.right" accessibilityDescription:@"Scroll tabs right"] imageWithSymbolConfiguration:arrowConfiguration] target:self action:@selector(scrollTabsRight:)];
+	for(NSButton* button in @[ _scrollLeftButton, _scrollRightButton ])
+	{
+		button.bordered = NO;
+		button.hidden   = YES;
+	}
 
 	NSButton* newTabButton = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:@"New tab"] target:self action:@selector(showNewTabMenu:)];
 	newTabButton.bordered = NO;
@@ -413,8 +473,10 @@ static NSSet<NSString*>* InstalledCommands ()
 
 	NSView* spacer = [NSView new];
 	[spacer setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
-	NSStackView* tabRow = [NSStackView stackViewWithViews:@[ _tabStrip, newTabButton, spacer, closeButton ]];
+	NSStackView* tabRow = [NSStackView stackViewWithViews:@[ _tabScrollView, newTabButton, spacer, _scrollLeftButton, _scrollRightButton, closeButton ]];
 	tabRow.edgeInsets = NSEdgeInsetsMake(0, 6, 0, 8);
+	tabRow.detachesHiddenViews = YES;
+	[tabRow setCustomSpacing:0 afterView:_scrollLeftButton];
 	// As tall as the file browser's header: 15 pt with 4 pt above and below.
 	[tabRow.heightAnchor constraintEqualToConstant:OakScaledUIMetric(23)].active = YES;
 
@@ -597,7 +659,7 @@ static NSSet<NSString*>* InstalledCommands ()
 	tab.tabView = item;
 
 	[_tabs addObject:tab];
-	[_tabStrip addView:item inGravity:NSStackViewGravityLeading];
+	[_tabStrip addArrangedSubview:item];
 	[self updateTabTitles];
 	if(select)
 		[self selectTab:tab];
@@ -642,6 +704,8 @@ static NSSet<NSString*>* InstalledCommands ()
 	[self showView:tab ? tab.view : [self placeholderView]];
 	[self updateTabTitles];
 	[self updateHistoryButton];
+	if(tab)
+		[self scrollTabVisible:tab];
 	[self notifyStateChange];
 	if(hadFocus || _wantsFocus || self.view.window.firstResponder == self.view.window)
 		[self focusAgent];
@@ -789,6 +853,74 @@ static NSSet<NSString*>* InstalledCommands ()
 {
 	_wantsFocus = YES;
 	[self addTabForAgent:sender.representedObject select:YES];
+}
+
+// =================
+// = Tab scrolling =
+// =================
+
+- (void)tabScrollDidChange:(NSNotification*)aNotification
+{
+	[self updateTabScrollButtons];
+}
+
+- (void)updateTabScrollButtons
+{
+	NSRect visible = _tabScrollView.contentView.bounds;
+	CGFloat contentWidth = NSWidth(_tabStrip.frame);
+	BOOL overflows = contentWidth > NSWidth(visible) + 1;
+	_scrollLeftButton.hidden  = !overflows;
+	_scrollRightButton.hidden = !overflows;
+	_scrollLeftButton.enabled  = NSMinX(visible) > 1;
+	_scrollRightButton.enabled = NSMaxX(visible) < contentWidth - 1;
+}
+
+- (void)scrollTabsToX:(CGFloat)x
+{
+	NSClipView* clip = _tabScrollView.contentView;
+	x = MAX(0, MIN(x, NSWidth(_tabStrip.frame) - NSWidth(clip.bounds)));
+	[NSAnimationContext runAnimationGroup:^(NSAnimationContext* context){
+		context.duration = 0.15;
+		[clip.animator setBoundsOrigin:NSMakePoint(x, 0)];
+	} completionHandler:^{
+		[_tabScrollView reflectScrolledClipView:clip];
+		[self updateTabScrollButtons];
+	}];
+}
+
+// The arrows bring the next tab that is partly or wholly hidden into view.
+- (void)scrollTabsLeft:(id)sender
+{
+	NSRect visible = _tabScrollView.contentView.bounds;
+	CGFloat x = 0;
+	for(AgentPaneTab* tab in _tabs)
+	{
+		if(NSMinX(tab.tabView.frame) < NSMinX(visible) - 1)
+			x = NSMinX(tab.tabView.frame);
+	}
+	[self scrollTabsToX:x];
+}
+
+- (void)scrollTabsRight:(id)sender
+{
+	NSRect visible = _tabScrollView.contentView.bounds;
+	for(AgentPaneTab* tab in _tabs)
+	{
+		if(NSMaxX(tab.tabView.frame) > NSMaxX(visible) + 1)
+			return [self scrollTabsToX:NSMaxX(tab.tabView.frame) - NSWidth(visible)];
+	}
+}
+
+- (void)scrollTabVisible:(AgentPaneTab*)tab
+{
+	[self.view layoutSubtreeIfNeeded];
+	NSRect frame = tab.tabView.frame, visible = _tabScrollView.contentView.bounds;
+	if(NSMinX(frame) < NSMinX(visible))
+		[self scrollTabsToX:NSMinX(frame)];
+	else if(NSMaxX(frame) > NSMaxX(visible))
+		[self scrollTabsToX:NSMaxX(frame) - NSWidth(visible)];
+	else
+		[self updateTabScrollButtons];
 }
 
 // ==========
