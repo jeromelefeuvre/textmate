@@ -326,6 +326,16 @@ static NSUInteger const kRememberedProjects = 100;
 	});
 }
 
+// The diff opens right away; the pane marks the agent's tab if it is in
+// the background.
+- (void(^)(void))diffHandlerForAgent:(NSString*)agentIdentifier window:(AgentBridgeWindow*)window
+{
+	__weak AgentBridgeWindow* weakWindow = window;
+	return ^{
+		[weakWindow.pane agent:agentIdentifier needsAttention:@"Proposed an edit"];
+	};
+}
+
 - (void)updateTransportsForWindow:(AgentBridgeWindow*)window
 {
 	NSString* lockDirectory = [AgentBridge claudeLockDirectory];
@@ -333,6 +343,7 @@ static NSUInteger const kRememberedProjects = 100;
 	if(enabled && !window.claudeServer)
 	{
 		window.claudeServer = [[ClaudeIDEServer alloc] initWithContext:window.context lockDirectory:lockDirectory];
+		window.claudeServer.diffHandler = [self diffHandlerForAgent:@"claude" window:window];
 		[window.claudeServer start];
 	}
 	else if(!enabled && window.claudeServer)
@@ -345,6 +356,7 @@ static NSUInteger const kRememberedProjects = 100;
 	if(geminiEnabled && !window.geminiServer)
 	{
 		window.geminiServer = [[GeminiIDEServer alloc] initWithContext:window.context];
+		window.geminiServer.diffHandler = [self diffHandlerForAgent:@"gemini" window:window];
 		[window.geminiServer start];
 	}
 	else if(!geminiEnabled && window.geminiServer)

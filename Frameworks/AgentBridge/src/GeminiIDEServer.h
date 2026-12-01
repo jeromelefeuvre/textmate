@@ -18,6 +18,9 @@
 // The local port once the discovery file is written, 0 before.
 @property (nonatomic, readonly) uint16_t port;
 
+// Called when the agent proposes an edit, before its diff is shown.
+@property (nonatomic, copy) void(^diffHandler)(void);
+
 // Environment for a gemini process that should connect to this window.
 @property (nonatomic, readonly) NSDictionary<NSString*, NSString*>* environment;
 

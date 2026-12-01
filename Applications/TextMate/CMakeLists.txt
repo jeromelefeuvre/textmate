@@ -100,6 +100,7 @@ set_source_files_properties(${_fw_res} PROPERTIES
 # Agent pane terminal: xterm.js (vendor/xterm) and the page hosting it
 set(_agent_terminal_res
   "${CMAKE_SOURCE_DIR}/Frameworks/AgentBridge/resources/AgentTerminal/terminal.html"
+  "${CMAKE_SOURCE_DIR}/Frameworks/AgentBridge/resources/AgentTerminal/claude-notify.rb"
   "${CMAKE_SOURCE_DIR}/vendor/xterm/xterm.js"
   "${CMAKE_SOURCE_DIR}/vendor/xterm/xterm.css"
   "${CMAKE_SOURCE_DIR}/vendor/xterm/addon-fit.js")

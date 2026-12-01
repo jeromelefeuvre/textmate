@@ -257,11 +257,19 @@
 {
 	if(![stopReason isEqualToString:@"end_turn"])
 		[self appendBlock:[NSString stringWithFormat:@"(turn ended: %@)", [stopReason stringByReplacingOccurrencesOfString:@"_" withString:@" "]] attributes:[self metaAttributes]];
+	[self requestAttention:@"Finished"];
 }
 
 - (void)agentSession:(id <AgentSession>)session didFailWithMessage:(NSString*)message
 {
 	[self appendBlock:message attributes:[self errorAttributes]];
+	[self requestAttention:message];
+}
+
+- (void)requestAttention:(NSString*)message
+{
+	if(self.attentionHandler)
+		self.attentionHandler(message);
 }
 
 - (void)agentSession:(id <AgentSession>)session didUpdateConfiguration:(NSArray<NSDictionary*>*)configOptions modes:(NSDictionary*)modes models:(NSDictionary*)models
@@ -419,6 +427,7 @@
 	cancel.keyEquivalent = @"\e";
 
 	_permissionAlert = alert;
+	[self requestAttention:@"Waiting for permission"];
 	[alert beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse response){
 		if(_permissionAlert == alert)
 			_permissionAlert = nil;
@@ -481,6 +490,7 @@
 	NSString* agentName = session.agentName;
 	__weak AgentChatViewController* weakSelf = self;
 	_permissionAlert = alert;
+	[self requestAttention:@"Waiting for permission"];
 	[alert beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse response){
 		AgentChatViewController* strongSelf = weakSelf;
 		if(strongSelf && strongSelf->_permissionAlert == alert)
@@ -496,6 +506,8 @@
 
 - (void)showPermissionReviews:(NSArray<NSDictionary*>*)reviews index:(NSUInteger)index agentName:(NSString*)agentName options:(NSArray<NSDictionary*>*)options completion:(void(^)(NSString* optionId))completion
 {
+	if(index == 0)
+		[self requestAttention:@"Waiting for permission"];
 	NSDictionary* entry = reviews[index];
 	_permissionReview = [[AgentDiffReview alloc] initWithPath:entry[@"path"] originalContents:entry[@"original"] proposedContents:entry[@"proposed"] title:agentName context:_context];
 	__weak AgentDiffReview* weakReview = _permissionReview;

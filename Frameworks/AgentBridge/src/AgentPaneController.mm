@@ -79,6 +79,26 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 }
 @end
 
+static NSString* ShellQuote (NSString* string)
+{
+	return [NSString stringWithFormat:@"'%@'", [string stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"]];
+}
+
+// Claude Code sends no notification to a terminal it does not know. A
+// Notification hook (added with --settings, on top of the user's own
+// settings) writes one to Claude's terminal as OSC 9 when Claude waits for
+// permission or for input.
+static NSString* ClaudeCommandWithNotificationHook (NSString* command)
+{
+	NSString* script = [NSBundle.mainBundle pathForResource:@"claude-notify" ofType:@"rb" inDirectory:@"AgentTerminal"];
+	if(!script)
+		return command;
+	NSDictionary* hook = @{ @"type": @"command", @"command": [@"/usr/bin/ruby " stringByAppendingString:ShellQuote(script)] };
+	NSDictionary* settings = @{ @"hooks": @{ @"Notification": @[ @{ @"hooks": @[ hook ] } ] } };
+	NSData* json = [NSJSONSerialization dataWithJSONObject:settings options:0 error:nil];
+	return [NSString stringWithFormat:@"%@ --settings %@", command, ShellQuote([[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding])];
+}
+
 // The installed command-line agents, from the shared check (Settings can
 // install agents and check again).
 static NSSet<NSString*>* InstalledCommands ()
@@ -105,6 +125,8 @@ static NSSet<NSString*>* InstalledCommands ()
 @property (nonatomic) AgentTerminalView* terminal;   // terminal agents
 @property (nonatomic) AgentChatViewController* chat; // chat agents
 @property (nonatomic) NSView* tabView;               // its item in the tab strip
+@property (nonatomic) BOOL needsAttention;           // the agent asked for the user while the tab was in the background
+@property (nonatomic, copy) NSString* attentionMessage;
 @end
 
 @implementation AgentPaneTab
@@ -129,8 +151,10 @@ static NSSet<NSString*>* InstalledCommands ()
 }
 @end
 
-// An item of the tab strip: a title and a close button.
+// An item of the tab strip: a dot when the agent wants the user, a title and
+// a close button.
 @interface AgentPaneTabItemView : NSView
+@property (nonatomic) NSImageView* attentionDot;
 @property (nonatomic) NSTextField* label;
 @property (nonatomic) NSButton* closeButton;
 @property (nonatomic, getter = isSelected) BOOL selected;
@@ -155,7 +179,13 @@ static NSSet<NSString*>* InstalledCommands ()
 		_closeButton.bordered = NO;
 		_closeButton.toolTip  = @"Close tab";
 
-		NSStackView* stack = [NSStackView stackViewWithViews:@[ _label, _closeButton ]];
+		NSImage* dot = [NSImage imageWithSystemSymbolName:@"circle.fill" accessibilityDescription:@"Needs attention"];
+		_attentionDot = [NSImageView imageViewWithImage:[dot imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:6 weight:NSFontWeightRegular]]];
+		_attentionDot.contentTintColor = NSColor.controlAccentColor;
+		_attentionDot.hidden = YES;
+
+		NSStackView* stack = [NSStackView stackViewWithViews:@[ _attentionDot, _label, _closeButton ]];
+		stack.detachesHiddenViews = YES;
 		stack.spacing    = 4;
 		stack.edgeInsets = NSEdgeInsetsMake(2, 8, 2, 4);
 		stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -410,8 +440,9 @@ static NSSet<NSString*>* InstalledCommands ()
 		NSUInteger count = [seen countForObject:tab.agent.identifier];
 		AgentPaneTabItemView* item = (AgentPaneTabItemView*)tab.tabView;
 		item.label.stringValue = count > 1 ? [NSString stringWithFormat:@"%@ %lu", tab.agent.title, count] : tab.agent.title;
-		item.toolTip  = item.label.stringValue;
+		item.toolTip  = tab.needsAttention && tab.attentionMessage.length ? [NSString stringWithFormat:@"%@ — %@", item.label.stringValue, tab.attentionMessage] : item.label.stringValue;
 		item.selected = tab == _selectedTab;
+		item.attentionDot.hidden = !tab.needsAttention;
 	}
 }
 
@@ -419,6 +450,8 @@ static NSSet<NSString*>* InstalledCommands ()
 {
 	BOOL hadFocus = [self focusIsInPane];
 	_selectedTab = tab;
+	tab.needsAttention   = NO;
+	tab.attentionMessage = nil;
 	if(tab)
 		[NSUserDefaults.standardUserDefaults setObject:tab.agent.identifier forKey:kUserDefaultsAgentPaneAgentKey];
 
@@ -446,10 +479,13 @@ static NSSet<NSString*>* InstalledCommands ()
 		NSString* directory = _context.workspaceFolders.firstObject ?: NSHomeDirectory();
 		NSString* identifier = agent.identifier;
 		__weak AgentPaneController* weakSelf = self;
-		tab.terminal = [[AgentTerminalView alloc] initWithCommand:agent.command directory:directory environmentProvider:^NSDictionary*{
+		NSString* command = [identifier isEqualToString:@"claude"] ? ClaudeCommandWithNotificationHook(agent.command) : agent.command;
+		tab.terminal = [[AgentTerminalView alloc] initWithCommand:command directory:directory environmentProvider:^NSDictionary*{
 			AgentPaneController* strongSelf = weakSelf;
 			return strongSelf.environmentProvider ? strongSelf.environmentProvider(identifier) : @{ };
 		}];
+		tab.terminal.displayName      = agent.command;
+		tab.terminal.attentionHandler = [self attentionHandlerForTab:tab];
 		tab.view     = tab.terminal;
 	}
 	else if(agent.kind == AgentPaneAgentKindAnthropic && !AgentKeychainAnthropicAPIKey() && !NSProcessInfo.processInfo.environment[@"ANTHROPIC_API_KEY"].length)
@@ -461,10 +497,52 @@ static NSSet<NSString*>* InstalledCommands ()
 	{
 		id <AgentSession> session = agent.kind == AgentPaneAgentKindAnthropic ? [[AnthropicAgent alloc] initWithContext:_context] : [[AcpClient alloc] initWithCommand:agent.command context:_context];
 		tab.chat = [[AgentChatViewController alloc] initWithSession:session context:_context];
+		tab.chat.attentionHandler = [self attentionHandlerForTab:tab];
 		tab.view = tab.chat.view;
 		if(agent.kind == AgentPaneAgentKindACP)
 			[(AcpClient*)session start]; // load session configuration before the first prompt
 	}
+}
+
+// A tab in the background gets a dot until it is shown; when TextMate is in
+// the background the Dock icon bounces once.
+- (void(^)(NSString*))attentionHandlerForTab:(AgentPaneTab*)tab
+{
+	__weak AgentPaneController* weakSelf = self;
+	__weak AgentPaneTab* weakTab = tab;
+	return ^(NSString* message){
+		if(AgentPaneTab* strongTab = weakTab)
+			[weakSelf tabs:@[ strongTab ] needAttention:message];
+	};
+}
+
+- (void)agent:(NSString*)agentIdentifier needsAttention:(NSString*)message
+{
+	NSMutableArray* tabs = [NSMutableArray array];
+	for(AgentPaneTab* tab in _tabs)
+	{
+		if([tab.agent.identifier isEqualToString:agentIdentifier] && tab.terminal.isRunning)
+			[tabs addObject:tab];
+	}
+	if(tabs.count)
+		[self tabs:tabs needAttention:message];
+}
+
+- (void)tabs:(NSArray<AgentPaneTab*>*)tabs needAttention:(NSString*)message
+{
+	BOOL changed = NO;
+	for(AgentPaneTab* tab in tabs)
+	{
+		if(tab == _selectedTab || ![_tabs containsObject:tab])
+			continue;
+		tab.needsAttention   = YES;
+		tab.attentionMessage = message;
+		changed = YES;
+	}
+	if(changed)
+		[self updateTabTitles];
+	if(!NSApp.isActive)
+		[NSApp requestUserAttention:NSInformationalRequest];
 }
 
 - (void)closeTabFromButton:(NSButton*)sender

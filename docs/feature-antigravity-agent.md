@@ -1,11 +1,11 @@
 # Feature : Antigravity (`agy`) dans le panneau d'agents
 
-Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Add Send Selection to Agent ».
+Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Badge agent tabs that need attention ».
 Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ## Ce qui existe déjà sur la branche
 
-18 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
+19 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
 
 ### Historique
 
@@ -28,7 +28,8 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 | `8e0dbb3d` | Préférences → Agents : l'onglet défile et la fenêtre est redimensionnable |
 | `d5618653` | Ignorer `.serena/` et `graphify-out/` |
 | `d13aedc9` | Mise à jour de ce document |
-| (ce commit) | Envoyer la sélection à l'agent (⌥⌘K) |
+| `6159f3de` | Envoyer la sélection à l'agent (⌥⌘K) |
+| (ce commit) | Point sur les onglets qui demandent l'attention, rebond du Dock |
 
 ### Architecture
 
@@ -72,6 +73,7 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 - Dossier de projet supprimé ou déplacé : les agents ACP et en terminal affichent « The project folder no longer exists » au lieu de l'erreur de lancement brute.
 - Préférences → Agents est plus haut que beaucoup d'écrans : l'onglet défile et la fenêtre se redimensionne (`8e0dbb3d`). La ligne d'aide Node.js est masquée avec sa ligne de grille quand npm est présent.
 - Envoyer la sélection à l'agent (⌥⌘K) a été validé par l'utilisateur avec un onglet Claude Code, un onglet chat et le panneau fermé.
+- Point d'attention validé par l'utilisateur : rebond du Dock quand Claude Code demande une permission depuis une autre application, point sur l'onglet Claude Code en arrière-plan avec la fenêtre de diff.
 - Une compilation a signalé des warnings préexistants dans des fichiers hors de ce changement (tableaux variables C++, API AppKit dépréciée, variable inutilisée). Un warning de capture forte introduit dans la revue ACP a été corrigé; les fichiers ObjC++ modifiés ont ensuite compilé sans ce warning.
 
 ### Tests automatisés
@@ -160,6 +162,15 @@ Scripts de sonde utilisés (à recréer si besoin, ils étaient dans un scratchp
 - Le panneau s'ouvre s'il est masqué ; la référence attend la fin de la détection des agents et la création de l'onglet.
 - La notification `at_mentioned` du protocole IDE de Claude Code n'est pas utilisée : elle irait à tous les onglets Claude de la fenêtre, pas seulement à l'onglet actif.
 - Limite : un chemin avec des espaces est envoyé sans guillemets.
+
+### 5. Onglets qui demandent l'attention — terminé
+
+- Un onglet en arrière-plan affiche un point (couleur d'accent) quand son agent attend l'utilisateur ; la bulle d'aide donne la raison. Le point disparaît quand l'onglet est affiché. Si TextMate n'est pas l'application active, le Dock rebondit une fois (`requestUserAttention:NSInformationalRequest`), même pour l'onglet affiché.
+- Chat (API, ACP) : fin de tour, erreur, demande de permission ou revue de diff (`AgentChatViewController.attentionHandler`).
+- Terminal : bip (`term.onBell`), notification OSC 9 (sauf `9;4`, la progression) ou OSC 777 `notify`, et fin du processus (`AgentTerminalView.attentionHandler`).
+- Claude Code n'envoie aucune notification à un terminal inconnu (`TERM_PROGRAM=TextMate`). TextMate le lance avec `--settings '{"hooks":{"Notification":…}}'`, qui s'ajoute aux réglages de l'utilisateur sans les modifier. Le hook `resources/AgentTerminal/claude-notify.rb` (Ruby système) reçoit le message sur stdin. Les hooks n'ont pas de terminal de contrôle (`/dev/tty` : « Device not configured ») : le script remonte ses ancêtres avec `ps -o tty=,ppid=` jusqu'au terminal de Claude et y écrit l'OSC 9. Le hook se déclenche pour les permissions et après ~60 s d'attente d'une réponse.
+- Les diffs de Claude Code et Gemini passent par le serveur IDE, pas par le hook : `ClaudeIDEServer` / `GeminiIDEServer.diffHandler` prévient le panneau (« Proposed an edit ») et la diff s'ouvre tout de suite. Le serveur IDE est partagé par la fenêtre : tous les onglets en cours sur cet agent sont marqués.
+- `AgentTerminalView.displayName` garde le nom court de la commande dans les messages (« exited », « Could not start ») malgré l'option `--settings`.
 
 ## Contraintes du projet (rappel)
 

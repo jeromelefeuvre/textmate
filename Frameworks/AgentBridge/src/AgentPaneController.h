@@ -37,5 +37,10 @@
 // it in the message being written with "Include selection" on. Nothing is
 // sent: the user finishes the prompt.
 - (void)sendSelection:(AgentSelection*)selection;
+// The agent asked for the user through another channel than its tab (a
+// diff from the IDE server): its running tabs in the background get a dot.
+// A window's IDE server is shared by its tabs on that agent, so all of them
+// are marked.
+- (void)agent:(NSString*)agentIdentifier needsAttention:(NSString*)message;
 - (void)shutdown; // stops the agent of every tab
 @end
