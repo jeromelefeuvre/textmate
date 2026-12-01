@@ -66,7 +66,9 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 	if(!icon)
 	{
 		NSImage* symbol = [NSImage imageWithSystemSymbolName:symbols[_identifier] ?: @"puzzlepiece.extension" accessibilityDescription:_title];
-		icon = [symbol imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:size - 3 weight:NSFontWeightMedium]];
+		NSImageSymbolConfiguration* configuration = [NSImageSymbolConfiguration configurationWithPointSize:size - 3 weight:NSFontWeightMedium];
+		configuration = [configuration configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithHierarchicalColor:NSColor.secondaryLabelColor]];
+		icon = [symbol imageWithSymbolConfiguration:configuration]; // colored: a template image would draw black in a menu title
 	}
 	icon.size = NSMakeSize(size, size);
 	cache[key] = icon;
@@ -224,6 +226,7 @@ static NSSet<NSString*>* InstalledCommands ()
 @property (nonatomic) NSButton* closeButton;
 @property (nonatomic, getter = isSelected) BOOL selected;
 @property (nonatomic, copy) void(^clickHandler)(void);
+@property (nonatomic, copy) NSMenu*(^menuProvider)(void); // its context menu
 @end
 
 @implementation AgentPaneTabItemView
@@ -292,6 +295,11 @@ static NSSet<NSString*>* InstalledCommands ()
 	if(self.clickHandler)
 		self.clickHandler();
 }
+
+- (NSMenu*)menuForEvent:(NSEvent*)anEvent
+{
+	return self.menuProvider ? self.menuProvider() : nil;
+}
 @end
 
 // ========
@@ -302,7 +310,6 @@ static NSSet<NSString*>* InstalledCommands ()
 {
 	AgentEditorContext* _context;
 	NSStackView* _tabStrip;
-	NSPopUpButton* _agentPopUp;
 	NSView* _body;
 	NSMutableArray<AgentPaneTab*>* _tabs;
 	AgentPaneTab* _selectedTab;
@@ -342,39 +349,28 @@ static NSSet<NSString*>* InstalledCommands ()
 	NSView* spacer = [NSView new];
 	[spacer setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
 	NSStackView* tabRow = [NSStackView stackViewWithViews:@[ _tabStrip, newTabButton, spacer, closeButton ]];
-	tabRow.edgeInsets = NSEdgeInsetsMake(4, 6, 2, 8);
-
-	_agentPopUp = [NSPopUpButton new];
-	_agentPopUp.bordered         = NO;
-	_agentPopUp.font             = [NSFont systemFontOfSize:NSFont.systemFontSize weight:NSFontWeightMedium];
-	_agentPopUp.autoenablesItems = NO;
-	_agentPopUp.toolTip          = @"Agent of this tab";
-	NSStackView* agentRow = [NSStackView stackViewWithViews:@[ _agentPopUp ]];
-	agentRow.edgeInsets = NSEdgeInsetsMake(0, 6, 4, 8);
-	[_agentPopUp setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+	tabRow.edgeInsets = NSEdgeInsetsMake(4, 6, 4, 8);
 
 	NSBox* separator = [NSBox new];
 	separator.boxType = NSBoxSeparator;
 
 	_body = [NSView new];
 
-	NSStackView* stack = [NSStackView stackViewWithViews:@[ tabRow, agentRow, separator, _body ]];
+	NSStackView* stack = [NSStackView stackViewWithViews:@[ tabRow, separator, _body ]];
 	stack.orientation = NSUserInterfaceLayoutOrientationVertical;
 	stack.spacing     = 0;
-	for(NSView* view in @[ tabRow, agentRow, separator, _body ])
+	for(NSView* view in @[ tabRow, separator, _body ])
 		[view.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active = YES;
 	[_body setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationVertical];
 	[_body setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationVertical];
 
 	self.view = stack;
-	[self rebuildMenu];
 
 	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(installationsDidChange:) name:AgentInstallationsDidChangeNotification object:nil];
 	[AgentInstallations checkWithCompletion:^{
 		_installed = InstalledCommands();
 		if(!_tabs.count)
 			[self restoreTabs];
-		[self rebuildMenu];
 		[self sendPendingSelection];
 	}];
 }
@@ -384,7 +380,6 @@ static NSSet<NSString*>* InstalledCommands ()
 	if(!_installed)
 		return; // the first check completes through checkWithCompletion:
 	_installed = InstalledCommands();
-	[self rebuildMenu];
 }
 
 - (void)dealloc
@@ -497,6 +492,10 @@ static NSSet<NSString*>* InstalledCommands ()
 		if(AgentPaneTab* strongTab = weakTab)
 			[weakSelf selectTab:strongTab];
 	};
+	item.menuProvider = ^NSMenu*{
+		AgentPaneTab* strongTab = weakTab;
+		return strongTab ? [weakSelf menuForTab:strongTab] : nil;
+	};
 	item.closeButton.target = self;
 	item.closeButton.action = @selector(closeTabFromButton:);
 	tab.tabView = item;
@@ -542,7 +541,6 @@ static NSSet<NSString*>* InstalledCommands ()
 
 	[self showView:tab ? tab.view : [self placeholderView]];
 	[self updateTabTitles];
-	[self rebuildMenu];
 	[self notifyStateChange];
 	if(hadFocus || _wantsFocus || self.view.window.firstResponder == self.view.window)
 		[self focusAgent];
@@ -688,43 +686,34 @@ static NSSet<NSString*>* InstalledCommands ()
 	[self addTabForAgent:sender.representedObject select:YES];
 }
 
-// The tab keeps its place; only its agent changes.
-- (void)takeAgentFrom:(NSMenuItem*)sender
+// Right-click on a tab. To use another agent, open a tab with +.
+- (NSMenu*)menuForTab:(AgentPaneTab*)tab
 {
-	AgentPaneTab* tab = _selectedTab;
-	AgentPaneAgent* agent = sender.representedObject;
-	if(!tab)
-		return [self addTabForAgent:agent select:YES], (void)0;
-	if(agent == tab.agent)
-		return;
-
-	void(^change)(void) = ^{
-		[tab stop];
-		tab.command = nil;
-		tab.agent   = agent;
-		_selectedTab = nil;
-		[self selectTab:tab];
-	};
-	if(!tab.isBusy)
-		return change();
-
-	NSAlert* alert = [NSAlert new];
-	alert.messageText     = [NSString stringWithFormat:@"Replace %@ with %@ in this tab?", tab.agent.title, agent.title];
-	alert.informativeText = @"The agent in this tab is stopped. To keep it, open a new tab with + instead.";
-	[alert addButtonWithTitle:@"Replace"];
-	[alert addButtonWithTitle:@"Cancel"];
-	[alert beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse response){
-		if(response == NSAlertFirstButtonReturn)
-			change();
-		else
-			[self rebuildMenu];
-	}];
+	NSMenu* menu = [NSMenu new];
+	menu.autoenablesItems = NO;
+	NSMenuItem* restart = [menu addItemWithTitle:[NSString stringWithFormat:@"Restart %@", tab.agent.title] action:@selector(restartTabFromMenuItem:) keyEquivalent:@""];
+	restart.target            = self;
+	restart.representedObject = tab;
+	restart.enabled           = tab.hasSession;
+	NSMenuItem* close = [menu addItemWithTitle:@"Close Tab" action:@selector(closeTabFromMenuItem:) keyEquivalent:@""];
+	close.target            = self;
+	close.representedObject = tab;
+	return menu;
 }
 
-- (void)restartCurrentSession:(id)sender
+- (void)restartTabFromMenuItem:(NSMenuItem*)sender
 {
-	AgentPaneTab* tab = _selectedTab;
-	if(!tab)
+	[self restartTab:sender.representedObject];
+}
+
+- (void)closeTabFromMenuItem:(NSMenuItem*)sender
+{
+	[self closeTab:sender.representedObject];
+}
+
+- (void)restartTab:(AgentPaneTab*)tab
+{
+	if(!tab || ![_tabs containsObject:tab])
 		return;
 
 	void(^restart)(void) = ^{
@@ -800,30 +789,23 @@ static NSSet<NSString*>* InstalledCommands ()
 	acpItem.enabled = [self isAvailable:acp];
 	acpItem.toolTip = acp.command;
 
+	// Menu item images are not drawn by this macOS; the icon goes in the
+	// title as an attachment instead.
 	for(NSMenuItem* item in menu.itemArray)
 	{
-		if([item.representedObject isKindOfClass:[AgentPaneAgent class]])
-			item.image = [(AgentPaneAgent*)item.representedObject iconOfSize:16];
+		if(![item.representedObject isKindOfClass:[AgentPaneAgent class]])
+			continue;
+		NSFont* font = [NSFont menuFontOfSize:0];
+		NSTextAttachment* attachment = [NSTextAttachment new];
+		attachment.image  = [(AgentPaneAgent*)item.representedObject iconOfSize:16];
+		attachment.bounds = NSMakeRect(0, round((font.capHeight - 16) / 2), 16, 16);
+		NSMutableAttributedString* title = [[NSAttributedString attributedStringWithAttachment:attachment] mutableCopy];
+		[title appendAttributedString:[[NSAttributedString alloc] initWithString:[@"  " stringByAppendingString:item.title] attributes:@{
+			NSFontAttributeName: font,
+			NSForegroundColorAttributeName: item.enabled ? NSColor.labelColor : NSColor.tertiaryLabelColor,
+		}]];
+		item.attributedTitle = title;
 	}
-}
-
-- (void)rebuildMenu
-{
-	[_agentPopUp removeAllItems];
-	NSMenu* menu = _agentPopUp.menu;
-	[self addAgentItemsToMenu:menu action:@selector(takeAgentFrom:)];
-
-	if(_selectedTab.hasSession)
-	{
-		[menu addItem:[NSMenuItem separatorItem]];
-		NSMenuItem* restartItem = [menu addItemWithTitle:[NSString stringWithFormat:@"Restart %@", _selectedTab.agent.title] action:@selector(restartCurrentSession:) keyEquivalent:@""];
-		restartItem.target = self;
-	}
-
-	NSInteger index = _selectedTab ? [_agentPopUp indexOfItemWithRepresentedObject:_selectedTab.agent] : -1;
-	if(index != -1)
-		[_agentPopUp selectItemAtIndex:index];
-	_agentPopUp.enabled = _tabs.count != 0;
 }
 
 // ==========
@@ -931,10 +913,6 @@ static NSSet<NSString*>* InstalledCommands ()
 	{
 		_selectedTab = nil;
 		[self selectTab:tab];
-	}
-	else
-	{
-		[self rebuildMenu];
 	}
 }
 

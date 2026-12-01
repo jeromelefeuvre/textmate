@@ -1,11 +1,11 @@
 # Feature : Antigravity (`agy`) dans le panneau d'agents
 
-Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Render agent replies as Markdown ».
+Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Drop the agent picker under the tabs ».
 Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ## Ce qui existe déjà sur la branche
 
-28 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
+29 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
 
 ### Historique
 
@@ -38,7 +38,8 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 | `6aa17422` | Icône de Claude (API key) |
 | `9480a50c` | Icône de Antigravity |
 | `fbb5ddeb` | Icône de Gemini CLI |
-| (ce commit) | Réponses des agents en Markdown, messages de l'utilisateur dans un bloc grisé |
+| `1e154ce9` | Réponses des agents en Markdown, messages de l'utilisateur dans un bloc grisé |
+| (ce commit) | Plus de choix d'agent sous les onglets (le « + » suffit), menu contextuel des onglets, icônes visibles dans le menu « + » |
 
 ### Architecture
 
@@ -86,6 +87,7 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 - Nouvelle zone de saisie et écran d'accueil validés par l'utilisateur sur des onglets Antigravity, y compris restaurés à la réouverture. L'alerte de quota n'a pas pu être déclenchée.
 - Codex par l'adaptateur ACP validé par l'utilisateur (chat et revue de diff). L'adaptateur Claude (`@agentclientprotocol/claude-agent-acp`) a ensuite été intégré comme « Claude (chat) » et validé par l'utilisateur (voir section 8).
 - Rendu Markdown du chat validé par l'utilisateur dans un onglet Codex, après correction de la largeur des blocs.
+- Suppression du choix d'agent sous les onglets, menu contextuel et icônes du menu « + » : commités à la demande de l'utilisateur.
 - Une compilation a signalé des warnings préexistants dans des fichiers hors de ce changement (tableaux variables C++, API AppKit dépréciée, variable inutilisée). Un warning de capture forte introduit dans la revue ACP a été corrigé; les fichiers ObjC++ modifiés ont ensuite compilé sans ce warning.
 
 ### Tests automatisés
@@ -197,7 +199,8 @@ Scripts de sonde utilisés (à recréer si besoin, ils étaient dans un scratchp
 
 ### 7. Icônes des agents — terminé
 
-- Chaque onglet du panneau affiche l'icône de son agent (14 pt) avant son nom ; le menu de choix de l'agent aussi (16 pt). Validé par l'utilisateur.
+- Chaque onglet du panneau affiche l'icône de son agent (14 pt) avant son nom ; le menu « + » aussi (16 pt). Validé par l'utilisateur.
+- Piège : ce macOS n'affiche pas `NSMenuItem.image` dans un menu surgissant (vérifié avec un programme minimal, symbole système compris). L'icône est mise dans `attributedTitle` comme `NSTextAttachment`, qui s'affiche. Les symboles de repli sont colorés (`configurationWithHierarchicalColor:`) : une image modèle s'afficherait en noir dans un titre.
 - `AgentPaneAgent iconOfSize:` prend l'icône de l'application de l'agent si elle est installée (`NSWorkspace URLForApplicationWithBundleIdentifier:`), sinon un symbole SF ; aucun logo n'est intégré à TextMate. Résultat mis en cache par agent et par taille.
 - Sans correspondance, l'icône est une pièce de puzzle (`puzzlepiece.extension`) : c'est le cas de l'agent ACP personnalisé.
 - Un commit par agent ajoute sa correspondance :
@@ -226,6 +229,11 @@ Scripts de sonde utilisés (à recréer si besoin, ils étaient dans un scratchp
 - Les messages de l'utilisateur sont dans un bloc grisé décalé à gauche (`NSTextBlock`, un par message), sans « You: », y compris ceux rejoués à la reprise d'une session.
 - Piège : un `NSTextBlock` sans largeur prend celle d'une lettre (texte sur une colonne). Les blocs ont une largeur de 100 % ; marge et remplissage sont déduits par la mise en page.
 - Limites : coins droits, pas de coloration syntaxique, tableaux sans grille. Aller plus loin demanderait une vue web à la place de `NSTextView`.
+
+### 10. Un seul choix d'agent : le « + » — terminé
+
+- La ligne de choix de l'agent sous les onglets (`NSPopUpButton`) est supprimée : elle doublait le « + ». On ne change plus l'agent d'un onglet existant (`takeAgentFrom:` supprimé) : on ouvre un onglet avec « + ».
+- « Restart <agent> », qui était dans ce menu, passe dans le menu contextuel de l'onglet (clic droit), avec « Close Tab » (`AgentPaneTabItemView.menuProvider`, `menuForTab:`).
 
 ## Contraintes du projet (rappel)
 

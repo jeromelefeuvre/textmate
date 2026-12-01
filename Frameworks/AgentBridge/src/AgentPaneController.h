@@ -1,5 +1,6 @@
-// The agent pane along the right edge of a project window: a picker for the
-// agent at the top, the agent below.
+// The agent pane along the right edge of a project window: its tabs at the
+// top (+ opens a tab on an agent; a tab's context menu restarts or closes
+// it), the agent of the selected tab below.
 //
 // Command-line agents (Claude Code, Gemini CLI) run in an embedded terminal
 // with their own interface and their own sign-in; TextMate only hosts them.
