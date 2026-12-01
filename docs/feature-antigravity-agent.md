@@ -1,11 +1,11 @@
 # Feature : Antigravity (`agy`) dans le panneau d'agents
 
-Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Give Claude (API key) its icon in the agent pane ».
+Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Give Antigravity its icon in the agent pane ».
 Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ## Ce qui existe déjà sur la branche
 
-25 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
+26 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
 
 ### Historique
 
@@ -35,7 +35,8 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 | `8d32a7de` | Codex dans le chat via l'adaptateur ACP, au lieu du terminal |
 | `4e9f743b` | « Claude (chat) » via l'adaptateur ACP, à côté de Claude Code |
 | `18b8d45b` | Icône de Claude Code |
-| (ce commit) | Icône de Claude (API key) |
+| `6aa17422` | Icône de Claude (API key) |
+| (ce commit) | Icône de Antigravity |
 
 ### Architecture
 
@@ -204,6 +205,7 @@ Scripts de sonde utilisés (à recréer si besoin, ils étaient dans un scratchp
 | Claude (chat) | Claude.app | `asterisk` |
 | Claude Code | Claude.app (`com.anthropic.claudefordesktop`) | `asterisk` |
 | Claude (API key) | Claude.app | `key` |
+| Antigravity | Antigravity.app, sinon Antigravity IDE.app | `sparkles` |
 
 ### 8. Codex par ACP — terminé
 

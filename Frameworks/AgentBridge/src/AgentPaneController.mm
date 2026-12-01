@@ -37,12 +37,14 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 		@"claude":        @[ @"com.anthropic.claudefordesktop" ],
 		@"claude-acp":    @[ @"com.anthropic.claudefordesktop" ],
 		@"anthropic-api": @[ @"com.anthropic.claudefordesktop" ],
+		@"antigravity":   @[ @"com.google.antigravity", @"com.google.antigravity-ide" ],
 		@"codex":         @[ @"com.openai.codex", @"com.openai.chat" ],
 	};
 	static NSDictionary<NSString*, NSString*>* const symbols = @{
 		@"claude":        @"asterisk",
 		@"claude-acp":    @"asterisk",
 		@"anthropic-api": @"key",
+		@"antigravity":   @"sparkles",
 		@"codex":         @"chevron.left.forwardslash.chevron.right",
 	};
 	static NSMutableDictionary<NSString*, NSImage*>* cache = [NSMutableDictionary dictionary];
