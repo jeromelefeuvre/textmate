@@ -20,5 +20,8 @@
 @property (nonatomic, readonly) BOOL canResumeSessions;
 @property (nonatomic, readonly) NSArray<NSDictionary*>* previousSessions;
 - (void)resumePreviousSession:(NSDictionary*)session; // clears the transcript
+// A name for the tab: from the first message sent (fromAgent NO), then the
+// title the agent gives its session (fromAgent YES).
+@property (nonatomic, copy) void(^titleHandler)(NSString* title, BOOL fromAgent);
 - (void)shutdown; // stops the agent
 @end

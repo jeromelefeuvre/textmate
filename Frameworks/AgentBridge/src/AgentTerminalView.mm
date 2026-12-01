@@ -244,6 +244,11 @@ static NSString* HexColor (NSColor* color)
 		_rows    = [body[@"rows"] unsignedShortValue];
 		[_pty resizeToColumns:_columns rows:_rows];
 	}
+	else if([type isEqualToString:@"title"])
+	{
+		if(self.titleHandler && [body[@"title"] isKindOfClass:[NSString class]])
+			self.titleHandler(body[@"title"]);
+	}
 	else if([type isEqualToString:@"attention"])
 	{
 		if(self.attentionHandler)

@@ -1,11 +1,11 @@
 # Feature : Antigravity (`agy`) dans le panneau d'agents
 
-Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Show when each chat message was sent ».
+Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Name agent tabs after their session ».
 Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ## Ce qui existe déjà sur la branche
 
-33 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
+34 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
 
 ### Historique
 
@@ -43,7 +43,8 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 | `fb6fb93c` | Reprendre une session précédente : bouton 🕘 en haut à droite de la session |
 | `8402725e` | Barre d'onglets du panneau aussi haute que l'en-tête de l'explorateur |
 | `bcc69f15` | Fermer un onglet sans confirmation, même si son agent travaille |
-| (ce commit) | Heure d'envoi au-dessus de chaque message de l'utilisateur dans le chat |
+| `b9143ed7` | Heure d'envoi au-dessus de chaque message de l'utilisateur dans le chat |
+| (ce commit) | Onglets nommés d'après leur session, renommage par double-clic |
 
 ### Architecture
 
@@ -96,7 +97,7 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ### Tests automatisés
 
-`AgentBridge_test` : 51 tests, tous passés (`build/Frameworks/AgentBridge/AgentBridge_tests --no-parallel -v`). Fichiers : `t_agent_diff.cc`, `t_anthropic_support.mm`, `t_agent_pty.mm` (dont un test qui vérifie qu'un descripteur ouvert après la fin d'un agent n'est pas touché), `t_gemini_http.mm` (dont `GeminiTruncateUTF8`), `t_agent_write_file.mm` (lien symbolique suivi, permissions conservées, dossiers créés, et `test_mention_text` pour la référence `@chemin#L5-10`) `t_acp_permission.mm` (extraction et reconstruction des diffs ACP) et `t_agent_markdown.mm` (une ligne par ligne source, styles en ligne, liens, titres et listes, blocs de code, bloc non fermé, largeur d'un bloc de code mesurée par la mise en page) et `t_agent_session_history.mm` (nom du dossier de projet de Claude Code, titres, ordre, limite, sessions vides ignorées).
+`AgentBridge_test` : 52 tests, tous passés (`build/Frameworks/AgentBridge/AgentBridge_tests --no-parallel -v`). Fichiers : `t_agent_diff.cc`, `t_anthropic_support.mm`, `t_agent_pty.mm` (dont un test qui vérifie qu'un descripteur ouvert après la fin d'un agent n'est pas touché), `t_gemini_http.mm` (dont `GeminiTruncateUTF8`), `t_agent_write_file.mm` (lien symbolique suivi, permissions conservées, dossiers créés, et `test_mention_text` pour la référence `@chemin#L5-10`) `t_acp_permission.mm` (extraction et reconstruction des diffs ACP) et `t_agent_markdown.mm` (une ligne par ligne source, styles en ligne, liens, titres et listes, blocs de code, bloc non fermé, largeur d'un bloc de code mesurée par la mise en page) et `t_agent_session_history.mm` (nom du dossier de projet de Claude Code, titres, ordre, limite, sessions vides ignorées, titre d'onglet tiré d'une question).
 
 ### Revue de code
 
@@ -250,6 +251,14 @@ Scripts de sonde utilisés (à recréer si besoin, ils étaient dans un scratchp
 - Gemini CLI : « Resume Latest Session » (`--resume latest`).
 - Agents chat ACP : la liste `session/list` (`AgentChatViewController.previousSessions`, date `updatedAt`), reprise par `resumePreviousSession:`. « Resume Session » a quitté le « + » de la zone de saisie.
 - Les dates sont dans le titre attribué de l'élément de menu, grisées.
+
+### 12. Onglets nommés d'après leur session — terminé
+
+- Nom affiché : celui donné par l'utilisateur (`customTitle`), sinon le nom automatique de la session (`automaticTitle`), sinon le nom de l'agent numéroté. Bulle d'aide : nom complet suivi de l'agent.
+- Agents chat : résumé du premier message envoyé (`AgentTabTitleForPrompt` : une ligne, coupée sur un mot vers 28 caractères), remplacé par le titre que l'agent donne à sa session (ACP `session_info_update.title`, méthode facultative `agentSession:didUpdateTitle:`). À la reprise d'une session, son titre.
+- Claude Code : le titre de terminal qu'il pose (OSC 0/2, `term.onTitleChange` → `AgentTerminalView.titleHandler`), sans le symbole d'état devant (« ✳ Commande ls en bash »). « Claude Code » seul est ignoré. Gemini CLI garde le nom de l'agent.
+- Renommer : double-clic sur l'onglet ou clic droit → « Rename Tab… » ; Entrée valide, Échap annule, un nom vide rend le nom automatique.
+- Redémarrer un onglet efface le nom automatique, garde celui de l'utilisateur. Les noms ne sont pas gardés à la réouverture de TextMate.
 
 ## Contraintes du projet (rappel)
 

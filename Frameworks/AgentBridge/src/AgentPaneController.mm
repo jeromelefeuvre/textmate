@@ -196,6 +196,8 @@ static NSSet<NSString*>* InstalledCommands ()
 @property (nonatomic) BOOL needsAttention;           // the agent asked for the user while the tab was in the background
 @property (nonatomic, copy) NSString* attentionMessage;
 @property (nonatomic, copy) NSString* resumeArguments;  // added to the terminal agent's command when it next starts
+@property (nonatomic, copy) NSString* automaticTitle;   // from the session: first question, or the agent's title
+@property (nonatomic, copy) NSString* customTitle;      // given by the user; wins over the rest
 @end
 
 @implementation AgentPaneTab
@@ -211,6 +213,7 @@ static NSSet<NSString*>* InstalledCommands ()
 
 - (void)stop
 {
+	_automaticTitle = nil; // the next session names the tab again
 	[_terminal terminate];
 	[_chat shutdown];
 	[_view removeFromSuperview];
@@ -222,7 +225,7 @@ static NSSet<NSString*>* InstalledCommands ()
 
 // An item of the tab strip: a dot when the agent wants the user, a title and
 // a close button.
-@interface AgentPaneTabItemView : NSView
+@interface AgentPaneTabItemView : NSView <NSTextFieldDelegate>
 @property (nonatomic) NSImageView* attentionDot;
 @property (nonatomic) NSImageView* iconView;
 @property (nonatomic) NSTextField* label;
@@ -230,6 +233,8 @@ static NSSet<NSString*>* InstalledCommands ()
 @property (nonatomic, getter = isSelected) BOOL selected;
 @property (nonatomic, copy) void(^clickHandler)(void);
 @property (nonatomic, copy) NSMenu*(^menuProvider)(void); // its context menu
+@property (nonatomic, copy) void(^renameHandler)(NSString* title); // after a double-click edit; empty for the automatic title
+- (void)beginRenaming;
 @end
 
 @implementation AgentPaneTabItemView
@@ -302,6 +307,62 @@ static NSSet<NSString*>* InstalledCommands ()
 - (NSMenu*)menuForEvent:(NSEvent*)anEvent
 {
 	return self.menuProvider ? self.menuProvider() : nil;
+}
+
+// ============
+// = Renaming =
+// ============
+
+- (void)mouseUp:(NSEvent*)anEvent
+{
+	if(anEvent.clickCount == 2)
+		[self beginRenaming];
+}
+
+- (void)beginRenaming
+{
+	if(_label.editable)
+		return;
+	_label.editable        = YES;
+	_label.selectable      = YES;
+	_label.bezeled         = NO;
+	_label.drawsBackground = YES;
+	_label.backgroundColor = NSColor.textBackgroundColor;
+	_label.textColor       = NSColor.labelColor;
+	_label.delegate        = self;
+	_label.lineBreakMode   = NSLineBreakByClipping;
+	[self.window makeFirstResponder:_label];
+	[_label.currentEditor selectAll:nil];
+}
+
+- (void)endRenamingAndKeep:(BOOL)keep
+{
+	if(!_label.editable)
+		return;
+	NSString* title = [_label.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+	_label.editable        = NO;
+	_label.selectable      = NO;
+	_label.drawsBackground = NO;
+	_label.lineBreakMode   = NSLineBreakByTruncatingTail;
+	_label.textColor       = _selected ? NSColor.labelColor : NSColor.secondaryLabelColor;
+	if(self.window.firstResponder == _label.currentEditor)
+		[self.window makeFirstResponder:nil];
+	if(self.renameHandler)
+		self.renameHandler(keep ? title : nil); // nil: put back the current title
+}
+
+- (BOOL)control:(NSControl*)control textView:(NSTextView*)textView doCommandBySelector:(SEL)selector
+{
+	if(selector == @selector(cancelOperation:))
+		return [self endRenamingAndKeep:NO], YES;
+	if(selector == @selector(insertNewline:))
+		return [self endRenamingAndKeep:YES], YES;
+	return NO;
+}
+
+- (void)controlTextDidEndEditing:(NSNotification*)aNotification
+{
+	[self endRenamingAndKeep:YES];
 }
 @end
 
@@ -522,6 +583,15 @@ static NSSet<NSString*>* InstalledCommands ()
 		AgentPaneTab* strongTab = weakTab;
 		return strongTab ? [weakSelf menuForTab:strongTab] : nil;
 	};
+	item.renameHandler = ^(NSString* title){
+		AgentPaneTab* strongTab = weakTab;
+		if(!strongTab)
+			return;
+		if(title)
+			strongTab.customTitle = title.length ? title : nil; // empty: back to the automatic title
+		[weakSelf updateTabTitles];
+		[weakSelf focusAgent];
+	};
 	item.closeButton.target = self;
 	item.closeButton.action = @selector(closeTabFromButton:);
 	tab.tabView = item;
@@ -543,8 +613,12 @@ static NSSet<NSString*>* InstalledCommands ()
 		[seen addObject:tab.agent.identifier];
 		NSUInteger count = [seen countForObject:tab.agent.identifier];
 		AgentPaneTabItemView* item = (AgentPaneTabItemView*)tab.tabView;
-		item.label.stringValue = count > 1 ? [NSString stringWithFormat:@"%@ %lu", tab.agent.title, count] : tab.agent.title;
-		item.toolTip  = tab.needsAttention && tab.attentionMessage.length ? [NSString stringWithFormat:@"%@ — %@", item.label.stringValue, tab.attentionMessage] : item.label.stringValue;
+		NSString* agentTitle = count > 1 ? [NSString stringWithFormat:@"%@ %lu", tab.agent.title, count] : tab.agent.title;
+		NSString* title = tab.customTitle.length ? tab.customTitle : (tab.automaticTitle.length ? tab.automaticTitle : agentTitle);
+		if(!item.label.editable)
+			item.label.stringValue = title;
+		NSString* toolTip = [title isEqualToString:agentTitle] ? title : [NSString stringWithFormat:@"%@ (%@)", title, tab.agent.title];
+		item.toolTip  = tab.needsAttention && tab.attentionMessage.length ? [NSString stringWithFormat:@"%@ — %@", toolTip, tab.attentionMessage] : toolTip;
 		item.selected = tab == _selectedTab;
 		item.attentionDot.hidden = !tab.needsAttention;
 		item.iconView.image      = [tab.agent iconOfSize:14];
@@ -594,6 +668,13 @@ static NSSet<NSString*>* InstalledCommands ()
 		}];
 		tab.terminal.displayName      = agent.command;
 		tab.terminal.attentionHandler = [self attentionHandlerForTab:tab];
+		if([identifier isEqualToString:@"claude"])
+		{
+			__weak AgentPaneTab* weakTab = tab;
+			tab.terminal.titleHandler = ^(NSString* title){
+				[weakSelf tab:weakTab setAutomaticTitle:ClaudeCodeSessionTitle(title)];
+			};
+		}
 		tab.view     = tab.terminal;
 	}
 	else if(agent.kind == AgentPaneAgentKindAnthropic && !AgentKeychainAnthropicAPIKey() && !NSProcessInfo.processInfo.environment[@"ANTHROPIC_API_KEY"].length)
@@ -606,6 +687,13 @@ static NSSet<NSString*>* InstalledCommands ()
 		id <AgentSession> session = agent.kind == AgentPaneAgentKindAnthropic ? [[AnthropicAgent alloc] initWithContext:_context] : [[AcpClient alloc] initWithCommand:agent.command context:_context];
 		tab.chat = [[AgentChatViewController alloc] initWithSession:session context:_context];
 		tab.chat.attentionHandler = [self attentionHandlerForTab:tab];
+		__weak AgentPaneController* weakSelf = self;
+		__weak AgentPaneTab* weakTab = tab;
+		tab.chat.titleHandler = ^(NSString* title, BOOL fromAgent){
+			AgentPaneTab* strongTab = weakTab;
+			if(strongTab && (fromAgent || !strongTab.automaticTitle.length))
+				[weakSelf tab:strongTab setAutomaticTitle:title];
+		};
 		tab.view = tab.chat.view;
 		if(agent.kind == AgentPaneAgentKindACP)
 			[(AcpClient*)session start]; // load session configuration before the first prompt
@@ -701,6 +789,29 @@ static NSSet<NSString*>* InstalledCommands ()
 {
 	_wantsFocus = YES;
 	[self addTabForAgent:sender.representedObject select:YES];
+}
+
+// ==========
+// = Titles =
+// ==========
+
+// Claude Code titles its terminal with its session's title, after a status
+// glyph (a spinner while it works): "✳ Commande ls en bash".
+static NSString* ClaudeCodeSessionTitle (NSString* terminalTitle)
+{
+	NSRange start = [terminalTitle rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet];
+	if(start.location == NSNotFound)
+		return nil;
+	NSString* title = [[terminalTitle substringFromIndex:start.location] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+	return [title caseInsensitiveCompare:@"Claude Code"] == NSOrderedSame || [title caseInsensitiveCompare:@"claude"] == NSOrderedSame ? nil : title;
+}
+
+- (void)tab:(AgentPaneTab*)tab setAutomaticTitle:(NSString*)title
+{
+	if(!tab || [title isEqualToString:tab.automaticTitle] || (!title.length && !tab.automaticTitle.length))
+		return;
+	tab.automaticTitle = title.length ? title : nil;
+	[self updateTabTitles];
 }
 
 // ===========
@@ -819,6 +930,9 @@ static NSMenuItem* SessionItem (NSString* title, NSDate* date, SEL action, id ta
 	restart.target            = self;
 	restart.representedObject = tab;
 	restart.enabled           = tab.hasSession;
+	NSMenuItem* rename = [menu addItemWithTitle:@"Rename Tab\u2026" action:@selector(renameTabFromMenuItem:) keyEquivalent:@""];
+	rename.target            = self;
+	rename.representedObject = tab;
 	NSMenuItem* close = [menu addItemWithTitle:@"Close Tab" action:@selector(closeTabFromMenuItem:) keyEquivalent:@""];
 	close.target            = self;
 	close.representedObject = tab;
@@ -828,6 +942,12 @@ static NSMenuItem* SessionItem (NSString* title, NSDate* date, SEL action, id ta
 - (void)restartTabFromMenuItem:(NSMenuItem*)sender
 {
 	[self restartTab:sender.representedObject];
+}
+
+- (void)renameTabFromMenuItem:(NSMenuItem*)sender
+{
+	AgentPaneTab* tab = sender.representedObject;
+	[(AgentPaneTabItemView*)tab.tabView beginRenaming];
 }
 
 - (void)closeTabFromMenuItem:(NSMenuItem*)sender

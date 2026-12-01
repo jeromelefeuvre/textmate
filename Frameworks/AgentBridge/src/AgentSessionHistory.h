@@ -16,5 +16,9 @@
 NSString* AgentClaudeDirectory ();
 NSString* AgentClaudeProjectFolderName (NSString* projectPath);
 
+// A tab title from the first thing the user asked: one line, cut on a word
+// before about 28 characters.
+NSString* AgentTabTitleForPrompt (NSString* prompt);
+
 // Most recent first, at most limit.
 NSArray<AgentPreviousSession*>* AgentClaudeCodeSessions (NSString* projectPath, NSString* claudeDirectory, NSUInteger limit);

@@ -395,6 +395,8 @@ static NSString* TextOfContent (id content)
 	}
 	else if([kind isEqualToString:@"session_info_update"])
 	{
+		if([update[@"title"] isKindOfClass:[NSString class]] && [update[@"title"] length] && [self.delegate respondsToSelector:@selector(agentSession:didUpdateTitle:)])
+			[self.delegate agentSession:self didUpdateTitle:update[@"title"]];
 		[self refreshSessionList];
 	}
 }

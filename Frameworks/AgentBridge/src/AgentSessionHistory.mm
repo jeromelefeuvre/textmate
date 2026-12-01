@@ -28,6 +28,17 @@ static NSString* SingleLine (NSString* text)
 	return line.length > 80 ? [[line substringToIndex:79] stringByAppendingString:@"…"] : line;
 }
 
+NSString* AgentTabTitleForPrompt (NSString* prompt)
+{
+	NSArray* words = [[prompt componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]];
+	NSString* line = [words componentsJoinedByString:@" "];
+	if(line.length <= 28)
+		return line;
+	NSRange space = [line rangeOfString:@" " options:NSBackwardsSearch range:NSMakeRange(0, 28)];
+	NSUInteger end = space.location != NSNotFound && space.location >= 12 ? space.location : 27;
+	return [[line substringToIndex:end] stringByAppendingString:@"\u2026"];
+}
+
 // The text the user typed, not a tool result or a command Claude Code
 // recorded for itself.
 static NSString* UserText (NSDictionary* entry)

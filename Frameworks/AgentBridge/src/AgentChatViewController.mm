@@ -6,6 +6,7 @@
 #import "AnthropicSupport.h"
 #import "AcpClient.h"
 #import "AgentMarkdown.h"
+#import "AgentSessionHistory.h"
 
 // A label drawn over the message box that lets clicks through to it.
 @interface AgentPassThroughLabel : NSTextField
@@ -67,6 +68,7 @@
 	NSMutableString* _replyText;  // its Markdown so far
 	BOOL _replyRenderScheduled;
 	NSTextBlock* _userBlock;      // background of the user's message being shown
+	BOOL _sentMessage;            // the tab has been named after the first one
 	NSAlert* _permissionAlert;
 	AgentDiffReview* _permissionReview;
 	NSArray<NSDictionary*>* _configOptions;
@@ -636,6 +638,9 @@ static BOOL IsQuotaMessage (NSString* message)
 
 	[self setMessage:@""];
 	[self appendUserMessage:text];
+	if(!_sentMessage && self.titleHandler)
+		self.titleHandler(AgentTabTitleForPrompt(text), NO);
+	_sentMessage = YES;
 	[_client sendPrompt:text includeSelection:self.includeSelection.state == NSControlStateValueOn];
 }
 
@@ -752,6 +757,12 @@ static BOOL IsQuotaMessage (NSString* message)
 	[self updateConfigurationTitle];
 }
 
+- (void)agentSession:(id <AgentSession>)session didUpdateTitle:(NSString*)title
+{
+	if(self.titleHandler)
+		self.titleHandler(title, YES);
+}
+
 - (void)agentSession:(id <AgentSession>)session didUpdateAvailableSessions:(NSArray<NSDictionary*>*)sessions
 {
 	NSMutableArray* previousSessions = [NSMutableArray array];
@@ -808,6 +819,9 @@ static BOOL IsQuotaMessage (NSString* message)
 
 - (void)resumePreviousSession:(NSDictionary*)session
 {
+	_sentMessage = YES; // named after the resumed session
+	if([session[@"title"] isKindOfClass:[NSString class]] && [session[@"title"] length] && self.titleHandler)
+		self.titleHandler(AgentTabTitleForPrompt(session[@"title"]), YES);
 	_replyStart = NSNotFound;
 	_replyText  = nil;
 	[self.transcript.textStorage setAttributedString:[NSAttributedString new]];

@@ -68,6 +68,7 @@ window.tmConfigure = function (options)
 	// the iTerm2 way (OSC 9) or the rxvt way (OSC 777;notify;title;body).
 	// OSC 9;4 is a progress report, not a notification.
 	term.onBell(() => post({ type: "attention", message: "" }));
+	term.onTitleChange((title) => post({ type: "title", title: title }));
 	term.parser.registerOscHandler(9, (data) => {
 		if(!/^4;/.test(data))
 			post({ type: "attention", message: data });

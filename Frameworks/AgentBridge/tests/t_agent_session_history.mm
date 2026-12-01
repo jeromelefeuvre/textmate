@@ -52,3 +52,10 @@ void test_claude_sessions_titles_and_order ()
 	OAK_ASSERT_EQ(AgentClaudeCodeSessions(@"/Users/me/other", claude, 10).count, 0);
 	[NSFileManager.defaultManager removeItemAtPath:claude error:nil];
 }
+
+void test_tab_title_for_prompt ()
+{
+	OAK_ASSERT([AgentTabTitleForPrompt(@"  explain\n ls  ") isEqualToString:@"explain ls"]);
+	OAK_ASSERT([AgentTabTitleForPrompt(@"explique-moi la commande ls avec un exemple en bash") isEqualToString:@"explique-moi la commande ls\u2026"]);
+	OAK_ASSERT(AgentTabTitleForPrompt(@"averyveryveryverylongwordwithoutanyspacesatall").length == 28);
+}

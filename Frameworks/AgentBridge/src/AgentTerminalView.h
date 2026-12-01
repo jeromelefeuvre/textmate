@@ -13,6 +13,8 @@
 // Called when the agent rings the bell, posts a terminal notification
 // (OSC 9 or OSC 777) or exits. The message may be empty.
 @property (nonatomic, copy) void(^attentionHandler)(NSString* message);
+// Called when the program sets the terminal title (OSC 0 or 2).
+@property (nonatomic, copy) void(^titleHandler)(NSString* title);
 - (void)focus;
 // Types text into the agent as a paste. Text sent before the agent has
 // started waits for it.
