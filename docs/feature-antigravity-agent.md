@@ -1,11 +1,11 @@
 # Feature : Antigravity (`agy`) dans le panneau d'agents
 
-Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Resume previous sessions from the session's corner ».
+Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Make the agent tab bar as tall as the file browser header ».
 Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ## Ce qui existe déjà sur la branche
 
-30 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
+31 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
 
 ### Historique
 
@@ -40,7 +40,8 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 | `fbb5ddeb` | Icône de Gemini CLI |
 | `1e154ce9` | Réponses des agents en Markdown, messages de l'utilisateur dans un bloc grisé |
 | `263627d2` | Plus de choix d'agent sous les onglets (le « + » suffit), menu contextuel des onglets, icônes visibles dans le menu « + » |
-| (ce commit) | Reprendre une session précédente : bouton 🕘 en haut à droite de la session |
+| `fb6fb93c` | Reprendre une session précédente : bouton 🕘 en haut à droite de la session |
+| (ce commit) | Barre d'onglets du panneau aussi haute que l'en-tête de l'explorateur |
 
 ### Architecture
 
@@ -233,6 +234,7 @@ Scripts de sonde utilisés (à recréer si besoin, ils étaient dans un scratchp
 
 ### 10. Un seul choix d'agent : le « + » — terminé
 
+- La barre d'onglets a la hauteur de l'en-tête de l'explorateur de fichiers : `OakScaledUIMetric(23)` (15 pt et 4 pt de marge en haut et en bas), le trait de séparation en dessous. Calculée à l'ouverture du panneau : un changement d'échelle d'interface s'applique à la prochaine fenêtre.
 - La ligne de choix de l'agent sous les onglets (`NSPopUpButton`) est supprimée : elle doublait le « + ». On ne change plus l'agent d'un onglet existant (`takeAgentFrom:` supprimé) : on ouvre un onglet avec « + ».
 - « Restart <agent> », qui était dans ce menu, passe dans le menu contextuel de l'onglet (clic droit), avec « Close Tab » (`AgentPaneTabItemView.menuProvider`, `menuForTab:`).
 

@@ -2,6 +2,7 @@
 #import "AgentEditorContext.h"
 #import "AgentTerminalView.h"
 #import "AgentSessionHistory.h"
+#import <OakAppKit/OakUIConstructionFunctions.h>
 #import "AgentChatViewController.h"
 #import "AnthropicAgent.h"
 #import "AcpClient.h"
@@ -352,7 +353,9 @@ static NSSet<NSString*>* InstalledCommands ()
 	NSView* spacer = [NSView new];
 	[spacer setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
 	NSStackView* tabRow = [NSStackView stackViewWithViews:@[ _tabStrip, newTabButton, spacer, closeButton ]];
-	tabRow.edgeInsets = NSEdgeInsetsMake(4, 6, 4, 8);
+	tabRow.edgeInsets = NSEdgeInsetsMake(0, 6, 0, 8);
+	// As tall as the file browser's header: 15 pt with 4 pt above and below.
+	[tabRow.heightAnchor constraintEqualToConstant:OakScaledUIMetric(23)].active = YES;
 
 	NSBox* separator = [NSBox new];
 	separator.boxType = NSBoxSeparator;
