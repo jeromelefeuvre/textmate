@@ -586,8 +586,30 @@ static BOOL IsQuotaMessage (NSString* message)
 	return @{ NSFontAttributeName: [NSFont systemFontOfSize:NSFont.systemFontSize], NSForegroundColorAttributeName: NSColor.textColor, NSParagraphStyleAttributeName: style };
 }
 
+// The time it was sent, small and right-aligned above the message. Messages
+// replayed when a session is resumed come without one: ACP does not say
+// when they were sent.
+- (void)appendTimestamp:(NSDate*)date
+{
+	static NSDateFormatter* formatter = ^{
+		NSDateFormatter* formatter = [NSDateFormatter new];
+		formatter.dateStyle = NSDateFormatterNoStyle;
+		formatter.timeStyle = NSDateFormatterMediumStyle;
+		return formatter;
+	}();
+	NSMutableParagraphStyle* style = [NSMutableParagraphStyle new];
+	style.alignment              = NSTextAlignmentRight;
+	style.paragraphSpacingBefore = 8;
+	[self appendBlock:[formatter stringFromDate:date] attributes:@{
+		NSFontAttributeName:            [NSFont monospacedDigitSystemFontOfSize:NSFont.smallSystemFontSize - 1 weight:NSFontWeightRegular],
+		NSForegroundColorAttributeName: NSColor.tertiaryLabelColor,
+		NSParagraphStyleAttributeName:  style,
+	}];
+}
+
 - (void)appendUserMessage:(NSString*)text
 {
+	[self appendTimestamp:NSDate.date];
 	_userBlock = nil; // a block of its own
 	[self appendBlock:text attributes:[self userAttributes]];
 	_lastWasUser = NO;

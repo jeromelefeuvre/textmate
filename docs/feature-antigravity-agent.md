@@ -1,11 +1,11 @@
 # Feature : Antigravity (`agy`) dans le panneau d'agents
 
-Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Close agent tabs without asking ».
+Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Show when each chat message was sent ».
 Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ## Ce qui existe déjà sur la branche
 
-32 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
+33 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
 
 ### Historique
 
@@ -42,7 +42,8 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 | `263627d2` | Plus de choix d'agent sous les onglets (le « + » suffit), menu contextuel des onglets, icônes visibles dans le menu « + » |
 | `fb6fb93c` | Reprendre une session précédente : bouton 🕘 en haut à droite de la session |
 | `8402725e` | Barre d'onglets du panneau aussi haute que l'en-tête de l'explorateur |
-| (ce commit) | Fermer un onglet sans confirmation, même si son agent travaille |
+| `bcc69f15` | Fermer un onglet sans confirmation, même si son agent travaille |
+| (ce commit) | Heure d'envoi au-dessus de chaque message de l'utilisateur dans le chat |
 
 ### Architecture
 
@@ -231,6 +232,7 @@ Scripts de sonde utilisés (à recréer si besoin, ils étaient dans un scratchp
 - Le résultat a exactement une ligne par ligne source : la réponse en cours est gardée en Markdown et rendue à nouveau à chaque morceau reçu, au plus une fois par passage de la boucle d'événements (`appendReplyText:` / `renderReply`). Tout autre ajout à la conversation (pensée, outil, message) termine la réponse. Un bloc de code non fermé va jusqu'à la fin.
 - Les messages de l'utilisateur sont dans un bloc grisé décalé à gauche (`NSTextBlock`, un par message), sans « You: », y compris ceux rejoués à la reprise d'une session.
 - Piège : un `NSTextBlock` sans largeur prend celle d'une lettre (texte sur une colonne). Les blocs ont une largeur de 100 % ; marge et remplissage sont déduits par la mise en page.
+- Chaque message envoyé est précédé de son heure d'envoi (format du système, avec les secondes), en petit, grisée et alignée à droite (`appendTimestamp:`). Les messages rejoués à la reprise d'une session n'en ont pas : ACP ne transmet pas l'heure d'envoi. Onglets terminal non concernés.
 - Limites : coins droits, pas de coloration syntaxique, tableaux sans grille. Aller plus loin demanderait une vue web à la place de `NSTextView`.
 
 ### 10. Un seul choix d'agent : le « + » — terminé
