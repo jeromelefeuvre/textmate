@@ -662,44 +662,31 @@ static NSSet<NSString*>* InstalledCommands ()
 	}
 }
 
+// Closes at once, a working agent included: its session stays in the
+// agent's history (the clock button resumes it).
 - (void)closeTab:(AgentPaneTab*)tab
 {
-	void(^close)(void) = ^{
-		NSUInteger index = [_tabs indexOfObject:tab];
-		[tab stop];
-		[tab.tabView removeFromSuperview];
-		[_tabs removeObject:tab];
-		if(_selectedTab == tab)
-		{
-			_selectedTab = nil;
-			if(_tabs.count)
-				[self selectTab:_tabs[MIN(index, _tabs.count - 1)]];
-		}
-		[self updateTabTitles];
-		if(!_tabs.count)
-		{
-			[self showView:nil];
-			[self notifyStateChange];
-			[self close:self]; // the last tab takes the pane with it
-		}
-		else
-		{
-			[self notifyStateChange];
-		}
-	};
-
-	if(!tab.isBusy)
-		return close();
-
-	NSAlert* alert = [NSAlert new];
-	alert.messageText     = [NSString stringWithFormat:@"Close the %@ tab?", ((AgentPaneTabItemView*)tab.tabView).label.stringValue];
-	alert.informativeText = @"Its agent is still working and will be stopped.";
-	[alert addButtonWithTitle:@"Close Tab"];
-	[alert addButtonWithTitle:@"Cancel"];
-	[alert beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse response){
-		if(response == NSAlertFirstButtonReturn)
-			close();
-	}];
+	NSUInteger index = [_tabs indexOfObject:tab];
+	[tab stop];
+	[tab.tabView removeFromSuperview];
+	[_tabs removeObject:tab];
+	if(_selectedTab == tab)
+	{
+		_selectedTab = nil;
+		if(_tabs.count)
+			[self selectTab:_tabs[MIN(index, _tabs.count - 1)]];
+	}
+	[self updateTabTitles];
+	if(!_tabs.count)
+	{
+		[self showView:nil];
+		[self notifyStateChange];
+		[self close:self]; // the last tab takes the pane with it
+	}
+	else
+	{
+		[self notifyStateChange];
+	}
 }
 
 - (void)showNewTabMenu:(NSButton*)sender
