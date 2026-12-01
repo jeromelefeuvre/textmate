@@ -127,7 +127,7 @@ static NSTextField* HelpLabel (NSString* text)
 	}
 	_installRows = installRows;
 
-	_nodeHint = HelpLabel(@"Gemini CLI and Codex install with npm, which comes with Node.js. Install Node.js first, for example with Homebrew: brew install node");
+	_nodeHint = HelpLabel(@"Gemini CLI and Codex install with npm, which comes with Node.js; Codex also runs in the agent pane through npx. Install Node.js first, for example with Homebrew: brew install node");
 	_checkAgainButton = OakCreateButton(@"Check Again");
 	_checkAgainButton.target = self;
 	_checkAgainButton.action = @selector(checkAgain:);

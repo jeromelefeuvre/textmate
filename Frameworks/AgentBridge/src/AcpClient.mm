@@ -143,6 +143,8 @@ static NSInteger const kProtocolVersion = 1;
 			NSString* message = error[@"message"] ?: @"no session id";
 			if([strongSelf->_command containsString:@" acp"] && [strongSelf->_command containsString:@"agy"])
 				message = @"Connect to Antigravity: run `agy acp --login` in a terminal, or open Antigravity.";
+			else if([strongSelf->_command containsString:@"codex-acp"])
+				message = [message stringByAppendingString:@" — sign in to Codex: run `codex login` in a terminal."];
 			else if([error[@"code"] integerValue] == -32000)
 				message = [message stringByAppendingString:@" — the agent wants you to sign in: run it once in Terminal."];
 			return [strongSelf abortStartup:[NSString stringWithFormat:@"The agent did not start a session: %@", message]];

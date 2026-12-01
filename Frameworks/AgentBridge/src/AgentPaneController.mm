@@ -34,8 +34,10 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 - (NSImage*)iconOfSize:(CGFloat)size
 {
 	static NSDictionary<NSString*, NSArray<NSString*>*>* const bundleIdentifiers = @{
+		@"codex":         @[ @"com.openai.codex", @"com.openai.chat" ],
 	};
 	static NSDictionary<NSString*, NSString*>* const symbols = @{
+		@"codex":         @"chevron.left.forwardslash.chevron.right",
 	};
 	static NSMutableDictionary<NSString*, NSImage*>* cache = [NSMutableDictionary dictionary];
 
@@ -76,7 +78,7 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 	static NSArray* agents = ^{
 		NSMutableArray* result = [NSMutableArray array];
 		for(AgentInstallation* installation in AgentInstallations.agents)
-		if(![installation.identifier isEqualToString:@"antigravity"])
+		if(![installation.identifier isEqualToString:@"antigravity"] && ![installation.identifier isEqualToString:@"codex"])
 			[result addObject:[self agentWithIdentifier:installation.identifier title:installation.title command:installation.command]];
 		return result;
 	}();
@@ -91,6 +93,16 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 	NSString* path = installation.isInstalled ? installation.path : @"agy";
 	NSString* quoted = [NSString stringWithFormat:@"'%@'", [path stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"]];
 	AgentPaneAgent* agent = [self agentWithIdentifier:@"antigravity" title:@"Antigravity" command:[quoted stringByAppendingString:@" acp"]];
+	agent.kind = AgentPaneAgentKindACP;
+	return agent;
+}
+
+// Codex through the ACP adapter, in the chat view. It signs in with the
+// Codex CLI's own login (codex login), so it is offered when the CLI is
+// installed; npx needs Node.js.
++ (instancetype)codexAgent
+{
+	static AgentPaneAgent* agent = [self agentWithIdentifier:@"codex" title:@"Codex" command:@"npx -y @agentclientprotocol/codex-acp"];
 	agent.kind = AgentPaneAgentKindACP;
 	return agent;
 }
@@ -364,7 +376,7 @@ static NSSet<NSString*>* InstalledCommands ()
 
 - (NSArray<AgentPaneAgent*>*)allAgents
 {
-	return [AgentPaneAgent.terminalAgents arrayByAddingObjectsFromArray:@[ AgentPaneAgent.antigravityAgent, AgentPaneAgent.anthropicAgent, AgentPaneAgent.acpAgent ]];
+	return [AgentPaneAgent.terminalAgents arrayByAddingObjectsFromArray:@[ AgentPaneAgent.antigravityAgent, AgentPaneAgent.codexAgent, AgentPaneAgent.anthropicAgent, AgentPaneAgent.acpAgent ]];
 }
 
 - (AgentPaneAgent*)agentWithIdentifier:(NSString*)identifier
@@ -383,7 +395,12 @@ static NSSet<NSString*>* InstalledCommands ()
 	{
 		case AgentPaneAgentKindTerminal:  return [_installed containsObject:agent.command];
 		case AgentPaneAgentKindAnthropic: return YES; // asks for a key when there is none
-		case AgentPaneAgentKindACP:       return [agent.identifier isEqualToString:@"antigravity"] ? [[InstalledCommands() allObjects] containsObject:@"agy"] : agent.command.length != 0;
+		case AgentPaneAgentKindACP:
+			if([agent.identifier isEqualToString:@"antigravity"])
+				return [InstalledCommands() containsObject:@"agy"];
+			if([agent.identifier isEqualToString:@"codex"])
+				return [InstalledCommands() containsObject:@"codex"] && AgentInstallations.nodeInstalled;
+			return agent.command.length != 0;
 	}
 	return NO;
 }
@@ -394,7 +411,7 @@ static NSSet<NSString*>* InstalledCommands ()
 	AgentPaneAgent* agent = [self agentWithIdentifier:[NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsAgentPaneAgentKey]];
 	if(agent && [self isAvailable:agent])
 		return agent;
-	for(AgentPaneAgent* candidate in AgentPaneAgent.terminalAgents)
+	for(AgentPaneAgent* candidate in [AgentPaneAgent.terminalAgents arrayByAddingObjectsFromArray:@[ AgentPaneAgent.antigravityAgent, AgentPaneAgent.codexAgent ]])
 	{
 		if([self isAvailable:candidate])
 			return candidate;
@@ -733,6 +750,14 @@ static NSSet<NSString*>* InstalledCommands ()
 	agyItem.representedObject = antigravity;
 	agyItem.enabled = agyInstalled;
 
+	AgentPaneAgent* codex = AgentPaneAgent.codexAgent;
+	BOOL codexAvailable = [self isAvailable:codex];
+	NSMenuItem* codexItem = [menu addItemWithTitle:codexAvailable || !_installed ? codex.title : @"Codex (not installed)" action:action keyEquivalent:@""];
+	codexItem.target = self;
+	codexItem.representedObject = codex;
+	codexItem.enabled = codexAvailable;
+	codexItem.toolTip = @"Codex through its ACP adapter, signed in with codex login";
+
 	[menu addItem:[NSMenuItem sectionHeaderWithTitle:@"In TextMate"]];
 	AgentPaneAgent* anthropic = AgentPaneAgent.anthropicAgent;
 	NSMenuItem* anthropicItem = [menu addItemWithTitle:anthropic.title action:action keyEquivalent:@""];
@@ -819,7 +844,7 @@ static NSSet<NSString*>* InstalledCommands ()
 
 - (NSView*)placeholderView
 {
-	return [self messageViewWithText:@"No command-line agent found. Install Claude Code, Gemini CLI or Codex from Settings → Agents, or open a tab with + and pick Claude (API key)." buttonTitle:@"Open Settings" action:@selector(openSettings:)];
+	return [self messageViewWithText:@"No agent found. Install Claude Code, Gemini CLI or Codex from Settings → Agents, or open a tab with + and pick Claude (API key)." buttonTitle:@"Open Settings" action:@selector(openSettings:)];
 }
 
 - (NSView*)missingKeyView
