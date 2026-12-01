@@ -34,9 +34,11 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 - (NSImage*)iconOfSize:(CGFloat)size
 {
 	static NSDictionary<NSString*, NSArray<NSString*>*>* const bundleIdentifiers = @{
+		@"claude-acp":    @[ @"com.anthropic.claudefordesktop" ],
 		@"codex":         @[ @"com.openai.codex", @"com.openai.chat" ],
 	};
 	static NSDictionary<NSString*, NSString*>* const symbols = @{
+		@"claude-acp":    @"asterisk",
 		@"codex":         @"chevron.left.forwardslash.chevron.right",
 	};
 	static NSMutableDictionary<NSString*, NSImage*>* cache = [NSMutableDictionary dictionary];
@@ -103,6 +105,15 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 + (instancetype)codexAgent
 {
 	static AgentPaneAgent* agent = [self agentWithIdentifier:@"codex" title:@"Codex" command:@"npx -y @agentclientprotocol/codex-acp"];
+	agent.kind = AgentPaneAgentKindACP;
+	return agent;
+}
+
+// Claude through the ACP adapter (Claude Agent SDK), in the chat view,
+// next to Claude Code in the terminal. It uses Claude Code's sign-in.
++ (instancetype)claudeACPAgent
+{
+	static AgentPaneAgent* agent = [self agentWithIdentifier:@"claude-acp" title:@"Claude (chat)" command:@"npx -y @agentclientprotocol/claude-agent-acp"];
 	agent.kind = AgentPaneAgentKindACP;
 	return agent;
 }
@@ -376,7 +387,7 @@ static NSSet<NSString*>* InstalledCommands ()
 
 - (NSArray<AgentPaneAgent*>*)allAgents
 {
-	return [AgentPaneAgent.terminalAgents arrayByAddingObjectsFromArray:@[ AgentPaneAgent.antigravityAgent, AgentPaneAgent.codexAgent, AgentPaneAgent.anthropicAgent, AgentPaneAgent.acpAgent ]];
+	return [AgentPaneAgent.terminalAgents arrayByAddingObjectsFromArray:@[ AgentPaneAgent.claudeACPAgent, AgentPaneAgent.antigravityAgent, AgentPaneAgent.codexAgent, AgentPaneAgent.anthropicAgent, AgentPaneAgent.acpAgent ]];
 }
 
 - (AgentPaneAgent*)agentWithIdentifier:(NSString*)identifier
@@ -400,6 +411,8 @@ static NSSet<NSString*>* InstalledCommands ()
 				return [InstalledCommands() containsObject:@"agy"];
 			if([agent.identifier isEqualToString:@"codex"])
 				return [InstalledCommands() containsObject:@"codex"] && AgentInstallations.nodeInstalled;
+			if([agent.identifier isEqualToString:@"claude-acp"])
+				return [InstalledCommands() containsObject:@"claude"] && AgentInstallations.nodeInstalled;
 			return agent.command.length != 0;
 	}
 	return NO;
@@ -743,6 +756,14 @@ static NSSet<NSString*>* InstalledCommands ()
 		item.representedObject = agent;
 		item.enabled = available;
 	}
+	AgentPaneAgent* claudeChat = AgentPaneAgent.claudeACPAgent;
+	BOOL claudeChatAvailable = [self isAvailable:claudeChat];
+	NSMenuItem* claudeChatItem = [menu addItemWithTitle:claudeChatAvailable || !_installed ? claudeChat.title : @"Claude (chat) (not installed)" action:action keyEquivalent:@""];
+	claudeChatItem.target = self;
+	claudeChatItem.representedObject = claudeChat;
+	claudeChatItem.enabled = claudeChatAvailable;
+	claudeChatItem.toolTip = @"Claude through its ACP adapter, in TextMate's chat, signed in like Claude Code";
+
 	AgentPaneAgent* antigravity = AgentPaneAgent.antigravityAgent;
 	BOOL agyInstalled = [InstalledCommands() containsObject:@"agy"];
 	NSMenuItem* agyItem = [menu addItemWithTitle:agyInstalled ? antigravity.title : @"Antigravity (not installed)" action:action keyEquivalent:@""];

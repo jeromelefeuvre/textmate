@@ -3,8 +3,8 @@
 //
 // Command-line agents (Claude Code, Gemini CLI) run in an embedded terminal
 // with their own interface and their own sign-in; TextMate only hosts them.
-// Claude through the Anthropic API and ACP agents (Antigravity, Codex through
-// its adapter) use the chat view, driven by an AgentSession.
+// Claude through the Anthropic API and ACP agents (Antigravity, Claude and
+// Codex through their adapters) use the chat view, driven by an AgentSession.
 //
 // The pane has tabs, each running its own agent session (two tabs on one
 // agent are two sessions). Background tabs keep running; sessions end when

@@ -1,11 +1,11 @@
 # Feature : Antigravity (`agy`) dans le panneau d'agents
 
-Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Run Codex through its ACP adapter ».
+Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Add Claude through its ACP adapter ».
 Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ## Ce qui existe déjà sur la branche
 
-22 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
+23 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
 
 ### Historique
 
@@ -32,7 +32,8 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 | `c17ca4ad` | Point sur les onglets qui demandent l'attention, rebond du Dock |
 | `99a5547c` | Zone de saisie du chat façon Antigravity, écran d'accueil, alerte de quota |
 | `580af269` | Icônes des agents dans les onglets et le menu |
-| (ce commit) | Codex dans le chat via l'adaptateur ACP, au lieu du terminal |
+| `8d32a7de` | Codex dans le chat via l'adaptateur ACP, au lieu du terminal |
+| (ce commit) | « Claude (chat) » via l'adaptateur ACP, à côté de Claude Code |
 
 ### Architecture
 
@@ -78,7 +79,7 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 - Envoyer la sélection à l'agent (⌥⌘K) a été validé par l'utilisateur avec un onglet Claude Code, un onglet chat et le panneau fermé.
 - Point d'attention validé par l'utilisateur : rebond du Dock quand Claude Code demande une permission depuis une autre application, point sur l'onglet Claude Code en arrière-plan avec la fenêtre de diff.
 - Nouvelle zone de saisie et écran d'accueil validés par l'utilisateur sur des onglets Antigravity, y compris restaurés à la réouverture. L'alerte de quota n'a pas pu être déclenchée.
-- Codex par l'adaptateur ACP validé par l'utilisateur (chat et revue de diff). L'adaptateur Claude (`@agentclientprotocol/claude-agent-acp`) fonctionne aussi par le réglage « ACP agent », mais n'est pas intégré (voir section 8).
+- Codex par l'adaptateur ACP validé par l'utilisateur (chat et revue de diff). L'adaptateur Claude (`@agentclientprotocol/claude-agent-acp`) a ensuite été intégré comme « Claude (chat) » et validé par l'utilisateur (voir section 8).
 - Une compilation a signalé des warnings préexistants dans des fichiers hors de ce changement (tableaux variables C++, API AppKit dépréciée, variable inutilisée). Un warning de capture forte introduit dans la revue ACP a été corrigé; les fichiers ObjC++ modifiés ont ensuite compilé sans ce warning.
 
 ### Tests automatisés
@@ -198,13 +199,15 @@ Scripts de sonde utilisés (à recréer si besoin, ils étaient dans un scratchp
 | Agent | Application | Symbole de repli |
 |---|---|---|
 | Codex | application Codex, sinon ChatGPT | `chevron.left.forwardslash.chevron.right` |
+| Claude (chat) | Claude.app | `asterisk` |
 
 ### 8. Codex par ACP — terminé
 
 - Ni Claude Code ni Codex n'ont de mode ACP intégré ; le projet ACP publie des adaptateurs : `@agentclientprotocol/codex-acp` et `@agentclientprotocol/claude-agent-acp` (anciennement `@zed-industries/…`).
 - Codex n'est plus un agent terminal : `AgentPaneAgent.codexAgent` (identifiant `codex`, inchangé pour les onglets restaurés) lance `npx -y @agentclientprotocol/codex-acp` dans le chat. Il est proposé si la commande `codex` est installée (l'adaptateur réutilise la connexion `codex login`, compte ChatGPT ou `OPENAI_API_KEY`) et si npm est présent. Une erreur de démarrage de session suggère `codex login`.
 - Sans agent terminal installé, l'agent par défaut se rabat sur Antigravity puis Codex.
-- Claude par ACP n'est pas intégré : l'adaptateur repose sur le Claude Agent SDK, dont les conditions interdisent à un produit tiers d'offrir la connexion claude.ai sans accord d'Anthropic. Avec une clé API, il ferait double emploi avec « Claude (API key) ». L'abonnement passe par Claude Code dans le terminal. Le réglage « ACP agent » reste disponible pour un usage personnel.
+- « Claude (chat) » (`AgentPaneAgent.claudeACPAgent`, identifiant `claude-acp`) lance `npx -y @agentclientprotocol/claude-agent-acp` dans le chat. Il est proposé si `claude` et npm sont installés ; une erreur de session suggère `claude` puis `/login`. Claude Code reste dans le terminal à côté : il porte l'intégration IDE (`openDiff`, sélection), le hook de notification et la référence ⌥⌘K tapée dans sa saisie.
+- **Réserve :** l'adaptateur repose sur le Claude Agent SDK et réutilise la connexion de Claude Code. Les conditions du SDK interdisent à un produit tiers d'offrir la connexion claude.ai sans accord d'Anthropic : acceptable pour l'usage personnel de l'utilisateur, à revoir (clé API, ou retrait de l'entrée) avant toute distribution de TextMate.
 
 ## Contraintes du projet (rappel)
 
