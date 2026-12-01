@@ -25,9 +25,43 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 @property (nonatomic) NSString* identifier;
 @property (nonatomic) NSString* title;
 @property (nonatomic) NSString* command;
+- (NSImage*)iconOfSize:(CGFloat)size;
 @end
 
 @implementation AgentPaneAgent
+// The icon of the agent's app when it is installed (nothing is bundled with
+// TextMate), else a symbol.
+- (NSImage*)iconOfSize:(CGFloat)size
+{
+	static NSDictionary<NSString*, NSArray<NSString*>*>* const bundleIdentifiers = @{
+	};
+	static NSDictionary<NSString*, NSString*>* const symbols = @{
+	};
+	static NSMutableDictionary<NSString*, NSImage*>* cache = [NSMutableDictionary dictionary];
+
+	NSString* key = [NSString stringWithFormat:@"%@-%g", _identifier, size];
+	if(NSImage* icon = cache[key])
+		return icon;
+
+	NSImage* icon = nil;
+	for(NSString* bundleIdentifier in bundleIdentifiers[_identifier])
+	{
+		if(NSURL* url = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:bundleIdentifier])
+		{
+			icon = [[NSWorkspace.sharedWorkspace iconForFile:url.path] copy];
+			break;
+		}
+	}
+	if(!icon)
+	{
+		NSImage* symbol = [NSImage imageWithSystemSymbolName:symbols[_identifier] ?: @"puzzlepiece.extension" accessibilityDescription:_title];
+		icon = [symbol imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:size - 3 weight:NSFontWeightMedium]];
+	}
+	icon.size = NSMakeSize(size, size);
+	cache[key] = icon;
+	return icon;
+}
+
 + (instancetype)agentWithIdentifier:(NSString*)identifier title:(NSString*)title command:(NSString*)command
 {
 	AgentPaneAgent* agent = [self new];
@@ -155,6 +189,7 @@ static NSSet<NSString*>* InstalledCommands ()
 // a close button.
 @interface AgentPaneTabItemView : NSView
 @property (nonatomic) NSImageView* attentionDot;
+@property (nonatomic) NSImageView* iconView;
 @property (nonatomic) NSTextField* label;
 @property (nonatomic) NSButton* closeButton;
 @property (nonatomic, getter = isSelected) BOOL selected;
@@ -184,7 +219,14 @@ static NSSet<NSString*>* InstalledCommands ()
 		_attentionDot.contentTintColor = NSColor.controlAccentColor;
 		_attentionDot.hidden = YES;
 
-		NSStackView* stack = [NSStackView stackViewWithViews:@[ _attentionDot, _label, _closeButton ]];
+		_iconView = [NSImageView new];
+		_iconView.contentTintColor = NSColor.secondaryLabelColor;
+		[NSLayoutConstraint activateConstraints:@[
+			[_iconView.widthAnchor constraintEqualToConstant:14],
+			[_iconView.heightAnchor constraintEqualToConstant:14],
+		]];
+
+		NSStackView* stack = [NSStackView stackViewWithViews:@[ _attentionDot, _iconView, _label, _closeButton ]];
 		stack.detachesHiddenViews = YES;
 		stack.spacing    = 4;
 		stack.edgeInsets = NSEdgeInsetsMake(2, 8, 2, 4);
@@ -443,6 +485,7 @@ static NSSet<NSString*>* InstalledCommands ()
 		item.toolTip  = tab.needsAttention && tab.attentionMessage.length ? [NSString stringWithFormat:@"%@ — %@", item.label.stringValue, tab.attentionMessage] : item.label.stringValue;
 		item.selected = tab == _selectedTab;
 		item.attentionDot.hidden = !tab.needsAttention;
+		item.iconView.image      = [tab.agent iconOfSize:14];
 	}
 }
 
@@ -703,6 +746,12 @@ static NSSet<NSString*>* InstalledCommands ()
 	acpItem.representedObject = acp;
 	acpItem.enabled = [self isAvailable:acp];
 	acpItem.toolTip = acp.command;
+
+	for(NSMenuItem* item in menu.itemArray)
+	{
+		if([item.representedObject isKindOfClass:[AgentPaneAgent class]])
+			item.image = [(AgentPaneAgent*)item.representedObject iconOfSize:16];
+	}
 }
 
 - (void)rebuildMenu

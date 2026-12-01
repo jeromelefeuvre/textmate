@@ -1,11 +1,11 @@
 # Feature : Antigravity (`agy`) dans le panneau d'agents
 
-Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Restyle the agent chat composer ».
+Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Show agent icons in the pane tabs and menu ».
 Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ## Ce qui existe déjà sur la branche
 
-20 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
+21 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
 
 ### Historique
 
@@ -30,7 +30,8 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 | `d13aedc9` | Mise à jour de ce document |
 | `6159f3de` | Envoyer la sélection à l'agent (⌥⌘K) |
 | `c17ca4ad` | Point sur les onglets qui demandent l'attention, rebond du Dock |
-| (ce commit) | Zone de saisie du chat façon Antigravity, écran d'accueil, alerte de quota |
+| `99a5547c` | Zone de saisie du chat façon Antigravity, écran d'accueil, alerte de quota |
+| (ce commit) | Icônes des agents dans les onglets et le menu |
 
 ### Architecture
 
@@ -184,6 +185,16 @@ Scripts de sonde utilisés (à recréer si besoin, ils étaient dans un scratchp
 - Antigravity par ACP ne transmet que les modèles utilisables : ni les modèles payants (Claude, Gemini 4 Carbon/Neon, « Paid Pro » dans l'IDE) ni ceux dont le quota est atteint (Gemini 3.8 Flash). TextMate ne peut pas les afficher grisés.
 - Écran d'accueil tant que la conversation est vide : icône, « Good to see you, <prénom>. What's next? » (prénom de `NSFullUserName()`), nom de l'agent. Il est dans un conteneur au-dessus de la vue défilante, pas dans celle-ci (`NSScrollView` place elle-même ses sous-vues).
 - Alerte de quota : une erreur qui parle de quota, « resource exhausted », « rate limit », « too many requests » ou 429 s'affiche dans une carte au-dessus de la saisie (« Model quota reached », message, « Select Another Model », « Upgrade »), au lieu de la ligne rouge. Elle disparaît au changement de modèle ou d'effort. Non testée : on ne sait pas encore sous quelle forme `agy` signale un quota atteint.
+
+### 7. Icônes des agents — terminé
+
+- Chaque onglet du panneau affiche l'icône de son agent (14 pt) avant son nom ; le menu de choix de l'agent aussi (16 pt). Validé par l'utilisateur.
+- `AgentPaneAgent iconOfSize:` prend l'icône de l'application de l'agent si elle est installée (`NSWorkspace URLForApplicationWithBundleIdentifier:`), sinon un symbole SF ; aucun logo n'est intégré à TextMate. Résultat mis en cache par agent et par taille.
+- Sans correspondance, l'icône est une pièce de puzzle (`puzzlepiece.extension`) : c'est le cas de l'agent ACP personnalisé.
+- Un commit par agent ajoute sa correspondance :
+
+| Agent | Application | Symbole de repli |
+|---|---|---|
 
 ## Contraintes du projet (rappel)
 
