@@ -34,6 +34,7 @@ static NSString* HexColor (NSColor* color)
 	BOOL _pageReady;
 	BOOL _exited;
 	BOOL _wantsFocus;
+	NSMutableString* _pendingPaste; // sent once the agent has had time to start
 	unsigned short _columns;
 	unsigned short _rows;
 
@@ -93,6 +94,38 @@ static NSString* HexColor (NSColor* color)
 {
 	[_pty terminate];
 	_pty = nil;
+}
+
+- (void)pasteText:(NSString*)text
+{
+	if(!text.length)
+		return;
+	if(!_pageReady || !_pty.isRunning)
+	{
+		if(!_pendingPaste)
+			_pendingPaste = [NSMutableString string];
+		[_pendingPaste appendString:text];
+		return;
+	}
+	NSData* json = [NSJSONSerialization dataWithJSONObject:@[ text ] options:0 error:nil];
+	NSString* array = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+	[_webView evaluateJavaScript:[NSString stringWithFormat:@"tmPaste(%@[0])", array] completionHandler:nil];
+}
+
+// An agent starting up (its prompt not drawn yet) can drop early input.
+- (void)flushPendingPasteAfterDelay
+{
+	if(!_pendingPaste.length)
+		return;
+	__weak AgentTerminalView* weakSelf = self;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		AgentTerminalView* strongSelf = weakSelf;
+		if(!strongSelf || !strongSelf->_pendingPaste.length || !strongSelf->_pageReady || !strongSelf->_pty.isRunning)
+			return;
+		NSString* text = [strongSelf->_pendingPaste copy];
+		strongSelf->_pendingPaste = nil;
+		[strongSelf pasteText:text];
+	});
 }
 
 - (void)focus
@@ -211,6 +244,11 @@ static NSString* HexColor (NSColor* color)
 		_rows    = [body[@"rows"] unsignedShortValue];
 		[_pty resizeToColumns:_columns rows:_rows];
 	}
+	else if([type isEqualToString:@"attention"])
+	{
+		if(self.attentionHandler)
+			self.attentionHandler([body[@"message"] isKindOfClass:[NSString class]] ? body[@"message"] : @"");
+	}
 	else if([type isEqualToString:@"focus"])
 	{
 		if(self.window.firstResponder != _webView)
@@ -247,8 +285,9 @@ static NSString* HexColor (NSColor* color)
 	{
 		_pty = nil;
 		_exited = YES;
-		[self writeMessage:[NSString stringWithFormat:@"Could not start %@: %@\r\nPress Return to try again.", _command, error.localizedDescription]];
+		[self writeMessage:[NSString stringWithFormat:@"Could not start %@: %@\r\nPress Return to try again.", self.displayName ?: _command, error.localizedDescription]];
 	}
+	[self flushPendingPasteAfterDelay];
 }
 
 - (void)restart
@@ -262,7 +301,9 @@ static NSString* HexColor (NSColor* color)
 	_pty = nil;
 	_exited = YES;
 	NSString* reason = status == 0 ? @"exited" : [NSString stringWithFormat:@"exited with status %d", status];
-	[self writeMessage:[NSString stringWithFormat:@"\r\n\x1b[2m[%@ %@ — press Return to start it again]\x1b[0m", _command, reason]];
+	[self writeMessage:[NSString stringWithFormat:@"\r\n\x1b[2m[%@ %@ — press Return to start it again]\x1b[0m", self.displayName ?: _command, reason]];
+	if(self.attentionHandler)
+		self.attentionHandler(status == 0 ? @"Exited" : [NSString stringWithFormat:@"Exited with status %d", status]);
 }
 
 - (void)writeMessage:(NSString*)message

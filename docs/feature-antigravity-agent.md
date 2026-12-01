@@ -1,11 +1,11 @@
 # Feature : Antigravity (`agy`) dans le panneau d'agents
 
-Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit `d5618653`.
+Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Restyle the agent chat composer ».
 Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ## Ce qui existe déjà sur la branche
 
-16 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
+20 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
 
 ### Historique
 
@@ -27,6 +27,10 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 | `1d04148e` | Correctifs mineurs de la revue, confirmation hors projet pour Claude et ACP, dossier de projet disparu |
 | `8e0dbb3d` | Préférences → Agents : l'onglet défile et la fenêtre est redimensionnable |
 | `d5618653` | Ignorer `.serena/` et `graphify-out/` |
+| `d13aedc9` | Mise à jour de ce document |
+| `6159f3de` | Envoyer la sélection à l'agent (⌥⌘K) |
+| `c17ca4ad` | Point sur les onglets qui demandent l'attention, rebond du Dock |
+| (ce commit) | Zone de saisie du chat façon Antigravity, écran d'accueil, alerte de quota |
 
 ### Architecture
 
@@ -69,11 +73,14 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 - Chat Anthropic contre la vraie API et Codex n'ont pas été validés manuellement.
 - Dossier de projet supprimé ou déplacé : les agents ACP et en terminal affichent « The project folder no longer exists » au lieu de l'erreur de lancement brute.
 - Préférences → Agents est plus haut que beaucoup d'écrans : l'onglet défile et la fenêtre se redimensionne (`8e0dbb3d`). La ligne d'aide Node.js est masquée avec sa ligne de grille quand npm est présent.
+- Envoyer la sélection à l'agent (⌥⌘K) a été validé par l'utilisateur avec un onglet Claude Code, un onglet chat et le panneau fermé.
+- Point d'attention validé par l'utilisateur : rebond du Dock quand Claude Code demande une permission depuis une autre application, point sur l'onglet Claude Code en arrière-plan avec la fenêtre de diff.
+- Nouvelle zone de saisie et écran d'accueil validés par l'utilisateur sur des onglets Antigravity, y compris restaurés à la réouverture. L'alerte de quota n'a pas pu être déclenchée.
 - Une compilation a signalé des warnings préexistants dans des fichiers hors de ce changement (tableaux variables C++, API AppKit dépréciée, variable inutilisée). Un warning de capture forte introduit dans la revue ACP a été corrigé; les fichiers ObjC++ modifiés ont ensuite compilé sans ce warning.
 
 ### Tests automatisés
 
-`AgentBridge_test` : 41 tests, tous passés au commit `1d04148e` (`build/Frameworks/AgentBridge/AgentBridge_tests --no-parallel -v`). Fichiers : `t_agent_diff.cc`, `t_anthropic_support.mm`, `t_agent_pty.mm` (dont un test qui vérifie qu'un descripteur ouvert après la fin d'un agent n'est pas touché), `t_gemini_http.mm` (dont `GeminiTruncateUTF8`), `t_agent_write_file.mm` (lien symbolique suivi, permissions conservées, dossiers créés) et `t_acp_permission.mm` (extraction et reconstruction des diffs ACP).
+`AgentBridge_test` : 42 tests, tous passés (`build/Frameworks/AgentBridge/AgentBridge_tests --no-parallel -v`). Fichiers : `t_agent_diff.cc`, `t_anthropic_support.mm`, `t_agent_pty.mm` (dont un test qui vérifie qu'un descripteur ouvert après la fin d'un agent n'est pas touché), `t_gemini_http.mm` (dont `GeminiTruncateUTF8`), `t_agent_write_file.mm` (lien symbolique suivi, permissions conservées, dossiers créés, et `test_mention_text` pour la référence `@chemin#L5-10`) et `t_acp_permission.mm` (extraction et reconstruction des diffs ACP).
 
 ### Revue de code
 
@@ -148,6 +155,35 @@ Scripts de sonde utilisés (à recréer si besoin, ils étaient dans un scratchp
 - Lorsqu'un client appelle le MCP TextMate `openDiff` avec un chemin hors du projet (y compris un lien symbolique sortant), TextMate affiche une confirmation supplémentaire avant d'ouvrir la diff.
 - Cette confirmation ne couvre pas les écritures effectuées directement par l'outil natif Gemini CLI `File`; celles-ci ne passent pas par `GeminiIDEServer`.
 - Validation sans Gemini CLI : un client MCP local lit le fichier de découverte privé et appelle `tools/call` / `openDiff` sur un chemin extérieur. L'utilisateur a confirmé que l'avertissement et la diff s'affichent.
+### 4. Envoyer la sélection à l'agent — terminé
+
+- Window → « Send Selection to Agent » (⌥⌘K, comme VS Code) ; le titre devient « Send File to Agent » sans sélection. Le menu est actif dès que le document a un chemin.
+- `AgentMentionText` construit `@chemin#L5` ou `@chemin#L5-10`, relatif au premier dossier du projet qui contient le fichier, absolu sinon. Une sélection de lignes entières (fin en colonne 0) ne compte pas la ligne suivante.
+- Onglet terminal (Claude Code, Gemini CLI, Codex) : la référence est collée dans la saisie (`tmPaste`, collage entre crochets de xterm.js), sans Entrée. Si l'agent démarre encore, elle est mise en attente et collée 1,5 s après le lancement.
+- Onglet chat (API Anthropic, ACP) : la référence s'ajoute au message en cours et « Include selection » est cochée.
+- Le panneau s'ouvre s'il est masqué ; la référence attend la fin de la détection des agents et la création de l'onglet.
+- La notification `at_mentioned` du protocole IDE de Claude Code n'est pas utilisée : elle irait à tous les onglets Claude de la fenêtre, pas seulement à l'onglet actif.
+- Limite : un chemin avec des espaces est envoyé sans guillemets.
+
+### 5. Onglets qui demandent l'attention — terminé
+
+- Un onglet en arrière-plan affiche un point (couleur d'accent) quand son agent attend l'utilisateur ; la bulle d'aide donne la raison. Le point disparaît quand l'onglet est affiché. Si TextMate n'est pas l'application active, le Dock rebondit une fois (`requestUserAttention:NSInformationalRequest`), même pour l'onglet affiché.
+- Chat (API, ACP) : fin de tour, erreur, demande de permission ou revue de diff (`AgentChatViewController.attentionHandler`).
+- Terminal : bip (`term.onBell`), notification OSC 9 (sauf `9;4`, la progression) ou OSC 777 `notify`, et fin du processus (`AgentTerminalView.attentionHandler`).
+- Claude Code n'envoie aucune notification à un terminal inconnu (`TERM_PROGRAM=TextMate`). TextMate le lance avec `--settings '{"hooks":{"Notification":…}}'`, qui s'ajoute aux réglages de l'utilisateur sans les modifier. Le hook `resources/AgentTerminal/claude-notify.rb` (Ruby système) reçoit le message sur stdin. Les hooks n'ont pas de terminal de contrôle (`/dev/tty` : « Device not configured ») : le script remonte ses ancêtres avec `ps -o tty=,ppid=` jusqu'au terminal de Claude et y écrit l'OSC 9. Le hook se déclenche pour les permissions et après ~60 s d'attente d'une réponse.
+- Les diffs de Claude Code et Gemini passent par le serveur IDE, pas par le hook : `ClaudeIDEServer` / `GeminiIDEServer.diffHandler` prévient le panneau (« Proposed an edit ») et la diff s'ouvre tout de suite. Le serveur IDE est partagé par la fenêtre : tous les onglets en cours sur cet agent sont marqués.
+- `AgentTerminalView.displayName` garde le nom court de la commande dans les messages (« exited », « Could not start ») malgré l'option `--settings`.
+
+### 6. Zone de saisie du chat façon Antigravity — terminé
+
+- Concerne tous les onglets chat (`AgentChatViewController` : Antigravity, ACP, Claude par clé API).
+- Boîte arrondie (`AgentComposerBox`) : en haut le dossier du projet et la case « Selection » ; au milieu le message (`NSTextView`, s'agrandit jusqu'à 8 lignes ; Entrée envoie, Maj/Option+Entrée passe à la ligne ; on peut taper pendant que l'agent travaille) ; en bas « + », le sélecteur modèle/effort et un bouton d'envoi rond (flèche, carré « Stop » pendant un tour). Un clic dans la boîte va au message ; le texte d'aide (`AgentPassThroughLabel`) laisse passer les clics.
+- « + » : Include Selection, Mention Current File (`@fichier`), Resume Session (remplace le bouton History).
+- Sélecteur « Gemini 4 Hydrogen High ⌄ » (remplace Settings) : section Model où le modèle courant ouvre le sous-menu Thinking Level, section Mode avec les descriptions en sous-titre (macOS 14.4+), autres options de l'agent, puis l'offre du compte et « Upgrade… ».
+- `AcpClient.accountTier` lit `_meta.antigravity.tier` de `session/new` (`name`, `upgradeUri`).
+- Antigravity par ACP ne transmet que les modèles utilisables : ni les modèles payants (Claude, Gemini 4 Carbon/Neon, « Paid Pro » dans l'IDE) ni ceux dont le quota est atteint (Gemini 3.8 Flash). TextMate ne peut pas les afficher grisés.
+- Écran d'accueil tant que la conversation est vide : icône, « Good to see you, <prénom>. What's next? » (prénom de `NSFullUserName()`), nom de l'agent. Il est dans un conteneur au-dessus de la vue défilante, pas dans celle-ci (`NSScrollView` place elle-même ses sous-vues).
+- Alerte de quota : une erreur qui parle de quota, « resource exhausted », « rate limit », « too many requests » ou 429 s'affiche dans une carte au-dessus de la saisie (« Model quota reached », message, « Select Another Model », « Upgrade »), au lieu de la ligne rouge. Elle disparaît au changement de modèle ou d'effort. Non testée : on ne sait pas encore sous quelle forme `agy` signale un quota atteint.
 
 ## Contraintes du projet (rappel)
 

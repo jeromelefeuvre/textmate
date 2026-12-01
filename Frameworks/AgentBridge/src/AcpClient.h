@@ -13,6 +13,9 @@
 @property (nonatomic, readonly) AgentSessionState state;
 @property (nonatomic, readonly) NSString* agentName;
 @property (nonatomic, readonly) NSString* currentSessionId;
+// The account's plan when the agent reports one (Antigravity:
+// _meta.antigravity.tier of session/new), with "name" and "upgradeUri".
+@property (nonatomic, readonly) NSDictionary* accountTier;
 - (void)start;
 - (void)setConfigOption:(NSString*)configId value:(id)value;
 - (void)setLegacyMode:(NSString*)modeId;

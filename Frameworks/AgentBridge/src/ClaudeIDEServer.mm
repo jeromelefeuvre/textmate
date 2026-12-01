@@ -407,6 +407,8 @@ static os_log_t Log ()
 	NSString* tabName  = arguments[@"tab_name"] ?: path.lastPathComponent ?: @"diff";
 
 	[_reviews[tabName] dismiss];
+	if(self.diffHandler)
+		self.diffHandler();
 
 	// A file outside the project (or a link leaving it) is confirmed first,
 	// as for Gemini. Claude gets DIFF_REJECTED when the user declines.

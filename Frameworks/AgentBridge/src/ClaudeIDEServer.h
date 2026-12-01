@@ -15,6 +15,9 @@
 // The local port once the lock file is written, 0 before.
 @property (nonatomic, readonly) uint16_t port;
 
+// Called when the agent proposes an edit, before its diff is shown.
+@property (nonatomic, copy) void(^diffHandler)(void);
+
 // Removes lock files left behind by TextMate processes that are gone.
 + (void)removeStaleLockFilesInDirectory:(NSString*)lockDirectory;
 @end

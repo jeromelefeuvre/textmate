@@ -418,6 +418,8 @@ static NSDictionary* ToolText (NSString* text, BOOL isError)
 	NSString* proposed = arguments[@"newContent"];
 	if(![path isKindOfClass:[NSString class]] || !path.isAbsolutePath || ![proposed isKindOfClass:[NSString class]])
 		return ToolText(@"openDiff needs an absolute filePath and newContent", YES);
+	if(self.diffHandler)
+		self.diffHandler();
 
 	[self closeReviewAtPath:path];
 	if(![_context workspacePathForPath:path])	// External project or a symlink that leaves the workspace.

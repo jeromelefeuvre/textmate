@@ -151,6 +151,8 @@ static NSInteger const kProtocolVersion = 1;
 		strongSelf->_configOptions = [result[@"configOptions"] isKindOfClass:[NSArray class]] ? result[@"configOptions"] : @[ ];
 		strongSelf->_modes = [result[@"modes"] isKindOfClass:[NSDictionary class]] ? result[@"modes"] : nil;
 		strongSelf->_models = [result[@"models"] isKindOfClass:[NSDictionary class]] ? result[@"models"] : nil;
+		id tier = [result[@"_meta"] isKindOfClass:[NSDictionary class]] && [result[@"_meta"][@"antigravity"] isKindOfClass:[NSDictionary class]] ? result[@"_meta"][@"antigravity"][@"tier"] : nil;
+		strongSelf->_accountTier = [tier isKindOfClass:[NSDictionary class]] && [tier[@"name"] isKindOfClass:[NSString class]] ? tier : nil;
 		[strongSelf notifyConfiguration];
 		strongSelf.state = AgentSessionStateReady;
 
