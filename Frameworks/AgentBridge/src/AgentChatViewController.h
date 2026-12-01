@@ -14,5 +14,11 @@
 // Turns on "Include selection", appends text to the message being typed and
 // focuses it.
 - (void)insertReference:(NSString*)text;
+// Earlier sessions the agent can resume (ACP session/list: "sessionId",
+// "title"), the current one left out. canResumeSessions is NO for agents
+// without history.
+@property (nonatomic, readonly) BOOL canResumeSessions;
+@property (nonatomic, readonly) NSArray<NSDictionary*>* previousSessions;
+- (void)resumePreviousSession:(NSDictionary*)session; // clears the transcript
 - (void)shutdown; // stops the agent
 @end

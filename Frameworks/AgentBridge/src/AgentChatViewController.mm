@@ -740,8 +740,8 @@ static BOOL IsQuotaMessage (NSString* message)
 	_availableSessions = previousSessions;
 }
 
-// "+": the selection toggle, a reference to the current file, and the
-// previous sessions to resume.
+// "+": the selection toggle and a reference to the current file. Previous
+// sessions are in the pane's history button.
 - (void)showAddMenu:(NSButton*)sender
 {
 	NSMenu* menu = [NSMenu new];
@@ -754,23 +754,6 @@ static BOOL IsQuotaMessage (NSString* message)
 	mention.enabled = _context.currentSelection.path != nil;
 	menu.autoenablesItems = NO;
 
-	NSMenu* sessions = [NSMenu new];
-	for(NSDictionary* session in _availableSessions)
-	{
-		NSString* sessionId = session[@"sessionId"];
-		if(![sessionId isKindOfClass:[NSString class]] || [sessionId isEqual:((AcpClient*)_client).currentSessionId]) continue;
-		NSString* title = [session[@"title"] isKindOfClass:[NSString class]] ? session[@"title"] : [sessionId substringToIndex:MIN(sessionId.length, 16)];
-		NSMenuItem* item = [sessions addItemWithTitle:title action:@selector(resumeSessionFromMenu:) keyEquivalent:@""];
-		item.target = self;
-		item.representedObject = session;
-		item.toolTip = sessionId;
-	}
-	if(sessions.numberOfItems)
-	{
-		[menu addItem:NSMenuItem.separatorItem];
-		NSMenuItem* parent = [menu addItemWithTitle:@"Resume Session" action:nil keyEquivalent:@""];
-		parent.submenu = sessions;
-	}
 	[menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSHeight(sender.bounds) + 4) inView:sender];
 }
 
@@ -785,9 +768,24 @@ static BOOL IsQuotaMessage (NSString* message)
 		[self insertReference:[AgentMentionText(path, _context.workspaceFolders, -1, 0, 0) stringByAppendingString:@" "]];
 }
 
-- (void)resumeSessionFromMenu:(NSMenuItem*)sender
+- (BOOL)canResumeSessions
 {
-	NSDictionary* session = sender.representedObject;
+	return [_client respondsToSelector:@selector(resumeSession:)];
+}
+
+- (NSArray<NSDictionary*>*)previousSessions
+{
+	NSMutableArray* sessions = [NSMutableArray array];
+	for(NSDictionary* session in _availableSessions)
+	{
+		if([session[@"sessionId"] isKindOfClass:[NSString class]] && ![session[@"sessionId"] isEqual:((AcpClient*)_client).currentSessionId])
+			[sessions addObject:session];
+	}
+	return sessions;
+}
+
+- (void)resumePreviousSession:(NSDictionary*)session
+{
 	_replyStart = NSNotFound;
 	_replyText  = nil;
 	[self.transcript.textStorage setAttributedString:[NSAttributedString new]];

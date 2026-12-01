@@ -1,11 +1,11 @@
 # Feature : Antigravity (`agy`) dans le panneau d'agents
 
-Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Drop the agent picker under the tabs ».
+Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Resume previous sessions from the session's corner ».
 Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ## Ce qui existe déjà sur la branche
 
-29 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
+30 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
 
 ### Historique
 
@@ -39,7 +39,8 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 | `9480a50c` | Icône de Antigravity |
 | `fbb5ddeb` | Icône de Gemini CLI |
 | `1e154ce9` | Réponses des agents en Markdown, messages de l'utilisateur dans un bloc grisé |
-| (ce commit) | Plus de choix d'agent sous les onglets (le « + » suffit), menu contextuel des onglets, icônes visibles dans le menu « + » |
+| `263627d2` | Plus de choix d'agent sous les onglets (le « + » suffit), menu contextuel des onglets, icônes visibles dans le menu « + » |
+| (ce commit) | Reprendre une session précédente : bouton 🕘 en haut à droite de la session |
 
 ### Architecture
 
@@ -92,7 +93,7 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ### Tests automatisés
 
-`AgentBridge_test` : 49 tests, tous passés (`build/Frameworks/AgentBridge/AgentBridge_tests --no-parallel -v`). Fichiers : `t_agent_diff.cc`, `t_anthropic_support.mm`, `t_agent_pty.mm` (dont un test qui vérifie qu'un descripteur ouvert après la fin d'un agent n'est pas touché), `t_gemini_http.mm` (dont `GeminiTruncateUTF8`), `t_agent_write_file.mm` (lien symbolique suivi, permissions conservées, dossiers créés, et `test_mention_text` pour la référence `@chemin#L5-10`) `t_acp_permission.mm` (extraction et reconstruction des diffs ACP) et `t_agent_markdown.mm` (une ligne par ligne source, styles en ligne, liens, titres et listes, blocs de code, bloc non fermé, largeur d'un bloc de code mesurée par la mise en page).
+`AgentBridge_test` : 51 tests, tous passés (`build/Frameworks/AgentBridge/AgentBridge_tests --no-parallel -v`). Fichiers : `t_agent_diff.cc`, `t_anthropic_support.mm`, `t_agent_pty.mm` (dont un test qui vérifie qu'un descripteur ouvert après la fin d'un agent n'est pas touché), `t_gemini_http.mm` (dont `GeminiTruncateUTF8`), `t_agent_write_file.mm` (lien symbolique suivi, permissions conservées, dossiers créés, et `test_mention_text` pour la référence `@chemin#L5-10`) `t_acp_permission.mm` (extraction et reconstruction des diffs ACP) et `t_agent_markdown.mm` (une ligne par ligne source, styles en ligne, liens, titres et listes, blocs de code, bloc non fermé, largeur d'un bloc de code mesurée par la mise en page) et `t_agent_session_history.mm` (nom du dossier de projet de Claude Code, titres, ordre, limite, sessions vides ignorées).
 
 ### Revue de code
 
@@ -234,6 +235,15 @@ Scripts de sonde utilisés (à recréer si besoin, ils étaient dans un scratchp
 
 - La ligne de choix de l'agent sous les onglets (`NSPopUpButton`) est supprimée : elle doublait le « + ». On ne change plus l'agent d'un onglet existant (`takeAgentFrom:` supprimé) : on ouvre un onglet avec « + ».
 - « Restart <agent> », qui était dans ce menu, passe dans le menu contextuel de l'onglet (clic droit), avec « Close Tab » (`AgentPaneTabItemView.menuProvider`, `menuForTab:`).
+
+### 11. Reprendre une session précédente — terminé
+
+- Bouton 🕘 (`clock.arrow.circlepath`) par-dessus la session, en haut à droite (`_historyButton` au-dessus de `_body`, dans `bodyArea`). Il agit sur l'onglet affiché et n'apparaît pas pour un agent sans historique (Claude (API key)).
+- Claude Code : les 15 dernières sessions du projet, titre et date relative ; le choix relance l'onglet avec `--resume <id>` (`AgentPaneTab.resumeArguments`, utilisé une fois au démarrage, avant l'ajout du hook de notification). « Show All Sessions… » relance avec `--resume` seul (liste de Claude Code).
+- Lecture des sessions (`AgentSessionHistory.mm`) : `$CLAUDE_CONFIG_DIR` ou `~/.claude`, puis `projects/<chemin du projet, tout caractère autre qu'une lettre ou un chiffre remplacé par « - »>/<id>.jsonl`, triés par date de modification. Titre : `custom-title` (`/rename`), sinon `ai-title`, sinon le premier texte saisi (hors `isMeta` et commandes). Sessions sans texte ignorées. Si rien n'est trouvé, le chemin aux liens symboliques résolus est essayé. Format propre à Claude Code, non documenté.
+- Gemini CLI : « Resume Latest Session » (`--resume latest`).
+- Agents chat ACP : la liste `session/list` (`AgentChatViewController.previousSessions`, date `updatedAt`), reprise par `resumePreviousSession:`. « Resume Session » a quitté le « + » de la zone de saisie.
+- Les dates sont dans le titre attribué de l'élément de menu, grisées.
 
 ## Contraintes du projet (rappel)
 

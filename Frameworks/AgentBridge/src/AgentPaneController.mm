@@ -1,6 +1,7 @@
 #import "AgentPaneController.h"
 #import "AgentEditorContext.h"
 #import "AgentTerminalView.h"
+#import "AgentSessionHistory.h"
 #import "AgentChatViewController.h"
 #import "AnthropicAgent.h"
 #import "AcpClient.h"
@@ -193,6 +194,7 @@ static NSSet<NSString*>* InstalledCommands ()
 @property (nonatomic) NSView* tabView;               // its item in the tab strip
 @property (nonatomic) BOOL needsAttention;           // the agent asked for the user while the tab was in the background
 @property (nonatomic, copy) NSString* attentionMessage;
+@property (nonatomic, copy) NSString* resumeArguments;  // added to the terminal agent's command when it next starts
 @end
 
 @implementation AgentPaneTab
@@ -316,6 +318,7 @@ static NSSet<NSString*>* InstalledCommands ()
 	NSSet<NSString*>* _installed;
 	BOOL _wantsFocus;
 	AgentSelection* _pendingSelection; // sent once the tabs exist
+	NSButton* _historyButton;
 }
 @end
 
@@ -355,14 +358,34 @@ static NSSet<NSString*>* InstalledCommands ()
 	separator.boxType = NSBoxSeparator;
 
 	_body = [NSView new];
+	_body.translatesAutoresizingMaskIntoConstraints = NO;
 
-	NSStackView* stack = [NSStackView stackViewWithViews:@[ tabRow, separator, _body ]];
+	// Over the session, top right: earlier sessions of the tab's agent.
+	_historyButton = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"clock.arrow.circlepath" accessibilityDescription:@"Previous sessions"] target:self action:@selector(showHistoryMenu:)];
+	_historyButton.bezelStyle = NSBezelStyleAccessoryBarAction;
+	_historyButton.toolTip    = @"Resume a previous session in this tab";
+	_historyButton.hidden     = YES;
+	_historyButton.translatesAutoresizingMaskIntoConstraints = NO;
+
+	NSView* bodyArea = [NSView new];
+	[bodyArea addSubview:_body];
+	[bodyArea addSubview:_historyButton];
+	[NSLayoutConstraint activateConstraints:@[
+		[_body.leadingAnchor constraintEqualToAnchor:bodyArea.leadingAnchor],
+		[_body.trailingAnchor constraintEqualToAnchor:bodyArea.trailingAnchor],
+		[_body.topAnchor constraintEqualToAnchor:bodyArea.topAnchor],
+		[_body.bottomAnchor constraintEqualToAnchor:bodyArea.bottomAnchor],
+		[_historyButton.topAnchor constraintEqualToAnchor:bodyArea.topAnchor constant:6],
+		[_historyButton.trailingAnchor constraintEqualToAnchor:bodyArea.trailingAnchor constant:-14],
+	]];
+
+	NSStackView* stack = [NSStackView stackViewWithViews:@[ tabRow, separator, bodyArea ]];
 	stack.orientation = NSUserInterfaceLayoutOrientationVertical;
 	stack.spacing     = 0;
-	for(NSView* view in @[ tabRow, separator, _body ])
+	for(NSView* view in @[ tabRow, separator, bodyArea ])
 		[view.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active = YES;
-	[_body setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationVertical];
-	[_body setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationVertical];
+	[bodyArea setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationVertical];
+	[bodyArea setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationVertical];
 
 	self.view = stack;
 
@@ -541,6 +564,7 @@ static NSSet<NSString*>* InstalledCommands ()
 
 	[self showView:tab ? tab.view : [self placeholderView]];
 	[self updateTabTitles];
+	[self updateHistoryButton];
 	[self notifyStateChange];
 	if(hadFocus || _wantsFocus || self.view.window.firstResponder == self.view.window)
 		[self focusAgent];
@@ -557,7 +581,10 @@ static NSSet<NSString*>* InstalledCommands ()
 		NSString* directory = _context.workspaceFolders.firstObject ?: NSHomeDirectory();
 		NSString* identifier = agent.identifier;
 		__weak AgentPaneController* weakSelf = self;
-		NSString* command = [identifier isEqualToString:@"claude"] ? ClaudeCommandWithNotificationHook(agent.command) : agent.command;
+		NSString* command = tab.resumeArguments.length ? [NSString stringWithFormat:@"%@ %@", agent.command, tab.resumeArguments] : agent.command;
+		tab.resumeArguments = nil;
+		if([identifier isEqualToString:@"claude"])
+			command = ClaudeCommandWithNotificationHook(command);
 		tab.terminal = [[AgentTerminalView alloc] initWithCommand:command directory:directory environmentProvider:^NSDictionary*{
 			AgentPaneController* strongSelf = weakSelf;
 			return strongSelf.environmentProvider ? strongSelf.environmentProvider(identifier) : @{ };
@@ -684,6 +711,113 @@ static NSSet<NSString*>* InstalledCommands ()
 {
 	_wantsFocus = YES;
 	[self addTabForAgent:sender.representedObject select:YES];
+}
+
+// ===========
+// = History =
+// ===========
+
+// Claude Code and Gemini CLI start again with their resume option; chat
+// agents resume through ACP. The Anthropic API chat keeps no history.
+- (BOOL)canShowHistoryForTab:(AgentPaneTab*)tab
+{
+	if(!tab.hasSession)
+		return NO;
+	if(tab.terminal)
+		return [tab.agent.identifier isEqualToString:@"claude"] || [tab.agent.identifier isEqualToString:@"gemini"];
+	return tab.chat.canResumeSessions;
+}
+
+- (void)updateHistoryButton
+{
+	_historyButton.hidden = ![self canShowHistoryForTab:_selectedTab]; // not for an agent without history
+}
+
+static NSString* RelativeDate (NSDate* date)
+{
+	static NSRelativeDateTimeFormatter* formatter = [NSRelativeDateTimeFormatter new];
+	return [formatter localizedStringForDate:date relativeToDate:NSDate.date];
+}
+
+// A session item: the title, then the date dimmed.
+static NSMenuItem* SessionItem (NSString* title, NSDate* date, SEL action, id target, id representedObject)
+{
+	NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title action:action keyEquivalent:@""];
+	item.target = target;
+	item.representedObject = representedObject;
+	if(date)
+	{
+		NSFont* font = [NSFont menuFontOfSize:0];
+		NSMutableAttributedString* attributed = [[NSMutableAttributedString alloc] initWithString:title attributes:@{ NSFontAttributeName: font, NSForegroundColorAttributeName: NSColor.labelColor }];
+		[attributed appendAttributedString:[[NSAttributedString alloc] initWithString:[@"  " stringByAppendingString:RelativeDate(date)] attributes:@{ NSFontAttributeName: font, NSForegroundColorAttributeName: NSColor.secondaryLabelColor }]];
+		item.attributedTitle = attributed;
+	}
+	return item;
+}
+
+- (void)showHistoryMenu:(NSButton*)sender
+{
+	AgentPaneTab* tab = _selectedTab;
+	if(![self canShowHistoryForTab:tab])
+		return NSBeep();
+
+	NSMenu* menu = [NSMenu new];
+	menu.autoenablesItems = NO;
+	[menu addItem:[NSMenuItem sectionHeaderWithTitle:[NSString stringWithFormat:@"%@ Sessions", tab.agent.title]]];
+	if([tab.agent.identifier isEqualToString:@"claude"])
+	{
+		NSString* directory = _context.workspaceFolders.firstObject ?: NSHomeDirectory();
+		NSArray<AgentPreviousSession*>* sessions = AgentClaudeCodeSessions(directory, AgentClaudeDirectory(), 15);
+		if(!sessions.count) // Claude names the folder after the resolved path
+			sessions = AgentClaudeCodeSessions(directory.stringByResolvingSymlinksInPath, AgentClaudeDirectory(), 15);
+		for(AgentPreviousSession* session in sessions)
+			[menu addItem:SessionItem(session.title, session.date, @selector(resumeTerminalSession:), self, @[ tab, [@"--resume " stringByAppendingString:session.identifier] ])];
+		[menu addItem:NSMenuItem.separatorItem];
+		[menu addItem:SessionItem(@"Show All Sessions…", nil, @selector(resumeTerminalSession:), self, @[ tab, @"--resume" ])];
+	}
+	else if([tab.agent.identifier isEqualToString:@"gemini"])
+	{
+		[menu addItem:SessionItem(@"Resume Latest Session", nil, @selector(resumeTerminalSession:), self, @[ tab, @"--resume latest" ])];
+	}
+	else
+	{
+		static NSISO8601DateFormatter* parser = [NSISO8601DateFormatter new];
+		for(NSDictionary* session in tab.chat.previousSessions)
+		{
+			NSString* sessionId = session[@"sessionId"];
+			NSString* title = [session[@"title"] isKindOfClass:[NSString class]] && [session[@"title"] length] ? session[@"title"] : [sessionId substringToIndex:MIN(sessionId.length, 16)];
+			NSDate* date = [session[@"updatedAt"] isKindOfClass:[NSString class]] ? [parser dateFromString:session[@"updatedAt"]] : nil;
+			[menu addItem:SessionItem(title, date, @selector(resumeChatSession:), self, @[ tab, session ])];
+		}
+	}
+	if(menu.numberOfItems == 1)
+	{
+		NSMenuItem* none = [menu addItemWithTitle:@"No previous sessions" action:nil keyEquivalent:@""];
+		none.enabled = NO;
+	}
+	[menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSHeight(sender.bounds) + 4) inView:sender];
+}
+
+// The agent starts again in the same tab; the session it leaves stays in
+// its history.
+- (void)resumeTerminalSession:(NSMenuItem*)sender
+{
+	AgentPaneTab* tab = sender.representedObject[0];
+	if(![_tabs containsObject:tab])
+		return;
+	[tab stop];
+	tab.command         = nil;
+	tab.resumeArguments = sender.representedObject[1];
+	_selectedTab = nil;
+	_wantsFocus  = YES;
+	[self selectTab:tab];
+}
+
+- (void)resumeChatSession:(NSMenuItem*)sender
+{
+	AgentPaneTab* tab = sender.representedObject[0];
+	if([_tabs containsObject:tab])
+		[tab.chat resumePreviousSession:sender.representedObject[1]];
 }
 
 // Right-click on a tab. To use another agent, open a tab with +.
