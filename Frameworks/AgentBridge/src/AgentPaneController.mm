@@ -45,6 +45,7 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 		@"claude-acp":    @"asterisk",
 		@"anthropic-api": @"key",
 		@"antigravity":   @"sparkles",
+		@"gemini":        @"sparkle",
 		@"codex":         @"chevron.left.forwardslash.chevron.right",
 	};
 	static NSMutableDictionary<NSString*, NSImage*>* cache = [NSMutableDictionary dictionary];
