@@ -36,11 +36,13 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 	static NSDictionary<NSString*, NSArray<NSString*>*>* const bundleIdentifiers = @{
 		@"claude":        @[ @"com.anthropic.claudefordesktop" ],
 		@"claude-acp":    @[ @"com.anthropic.claudefordesktop" ],
+		@"anthropic-api": @[ @"com.anthropic.claudefordesktop" ],
 		@"codex":         @[ @"com.openai.codex", @"com.openai.chat" ],
 	};
 	static NSDictionary<NSString*, NSString*>* const symbols = @{
 		@"claude":        @"asterisk",
 		@"claude-acp":    @"asterisk",
+		@"anthropic-api": @"key",
 		@"codex":         @"chevron.left.forwardslash.chevron.right",
 	};
 	static NSMutableDictionary<NSString*, NSImage*>* cache = [NSMutableDictionary dictionary];
