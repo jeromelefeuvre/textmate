@@ -1,11 +1,11 @@
 # Feature : Antigravity (`agy`) dans le panneau d'agents
 
-Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Badge agent tabs that need attention ».
+Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Restyle the agent chat composer ».
 Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ## Ce qui existe déjà sur la branche
 
-19 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
+20 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
 
 ### Historique
 
@@ -29,7 +29,8 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 | `d5618653` | Ignorer `.serena/` et `graphify-out/` |
 | `d13aedc9` | Mise à jour de ce document |
 | `6159f3de` | Envoyer la sélection à l'agent (⌥⌘K) |
-| (ce commit) | Point sur les onglets qui demandent l'attention, rebond du Dock |
+| `c17ca4ad` | Point sur les onglets qui demandent l'attention, rebond du Dock |
+| (ce commit) | Zone de saisie du chat façon Antigravity, écran d'accueil, alerte de quota |
 
 ### Architecture
 
@@ -74,6 +75,7 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 - Préférences → Agents est plus haut que beaucoup d'écrans : l'onglet défile et la fenêtre se redimensionne (`8e0dbb3d`). La ligne d'aide Node.js est masquée avec sa ligne de grille quand npm est présent.
 - Envoyer la sélection à l'agent (⌥⌘K) a été validé par l'utilisateur avec un onglet Claude Code, un onglet chat et le panneau fermé.
 - Point d'attention validé par l'utilisateur : rebond du Dock quand Claude Code demande une permission depuis une autre application, point sur l'onglet Claude Code en arrière-plan avec la fenêtre de diff.
+- Nouvelle zone de saisie et écran d'accueil validés par l'utilisateur sur des onglets Antigravity, y compris restaurés à la réouverture. L'alerte de quota n'a pas pu être déclenchée.
 - Une compilation a signalé des warnings préexistants dans des fichiers hors de ce changement (tableaux variables C++, API AppKit dépréciée, variable inutilisée). Un warning de capture forte introduit dans la revue ACP a été corrigé; les fichiers ObjC++ modifiés ont ensuite compilé sans ce warning.
 
 ### Tests automatisés
@@ -171,6 +173,17 @@ Scripts de sonde utilisés (à recréer si besoin, ils étaient dans un scratchp
 - Claude Code n'envoie aucune notification à un terminal inconnu (`TERM_PROGRAM=TextMate`). TextMate le lance avec `--settings '{"hooks":{"Notification":…}}'`, qui s'ajoute aux réglages de l'utilisateur sans les modifier. Le hook `resources/AgentTerminal/claude-notify.rb` (Ruby système) reçoit le message sur stdin. Les hooks n'ont pas de terminal de contrôle (`/dev/tty` : « Device not configured ») : le script remonte ses ancêtres avec `ps -o tty=,ppid=` jusqu'au terminal de Claude et y écrit l'OSC 9. Le hook se déclenche pour les permissions et après ~60 s d'attente d'une réponse.
 - Les diffs de Claude Code et Gemini passent par le serveur IDE, pas par le hook : `ClaudeIDEServer` / `GeminiIDEServer.diffHandler` prévient le panneau (« Proposed an edit ») et la diff s'ouvre tout de suite. Le serveur IDE est partagé par la fenêtre : tous les onglets en cours sur cet agent sont marqués.
 - `AgentTerminalView.displayName` garde le nom court de la commande dans les messages (« exited », « Could not start ») malgré l'option `--settings`.
+
+### 6. Zone de saisie du chat façon Antigravity — terminé
+
+- Concerne tous les onglets chat (`AgentChatViewController` : Antigravity, ACP, Claude par clé API).
+- Boîte arrondie (`AgentComposerBox`) : en haut le dossier du projet et la case « Selection » ; au milieu le message (`NSTextView`, s'agrandit jusqu'à 8 lignes ; Entrée envoie, Maj/Option+Entrée passe à la ligne ; on peut taper pendant que l'agent travaille) ; en bas « + », le sélecteur modèle/effort et un bouton d'envoi rond (flèche, carré « Stop » pendant un tour). Un clic dans la boîte va au message ; le texte d'aide (`AgentPassThroughLabel`) laisse passer les clics.
+- « + » : Include Selection, Mention Current File (`@fichier`), Resume Session (remplace le bouton History).
+- Sélecteur « Gemini 4 Hydrogen High ⌄ » (remplace Settings) : section Model où le modèle courant ouvre le sous-menu Thinking Level, section Mode avec les descriptions en sous-titre (macOS 14.4+), autres options de l'agent, puis l'offre du compte et « Upgrade… ».
+- `AcpClient.accountTier` lit `_meta.antigravity.tier` de `session/new` (`name`, `upgradeUri`).
+- Antigravity par ACP ne transmet que les modèles utilisables : ni les modèles payants (Claude, Gemini 4 Carbon/Neon, « Paid Pro » dans l'IDE) ni ceux dont le quota est atteint (Gemini 3.8 Flash). TextMate ne peut pas les afficher grisés.
+- Écran d'accueil tant que la conversation est vide : icône, « Good to see you, <prénom>. What's next? » (prénom de `NSFullUserName()`), nom de l'agent. Il est dans un conteneur au-dessus de la vue défilante, pas dans celle-ci (`NSScrollView` place elle-même ses sous-vues).
+- Alerte de quota : une erreur qui parle de quota, « resource exhausted », « rate limit », « too many requests » ou 429 s'affiche dans une carte au-dessus de la saisie (« Model quota reached », message, « Select Another Model », « Upgrade »), au lieu de la ligne rouge. Elle disparaît au changement de modèle ou d'effort. Non testée : on ne sait pas encore sous quelle forme `agy` signale un quota atteint.
 
 ## Contraintes du projet (rappel)
 
