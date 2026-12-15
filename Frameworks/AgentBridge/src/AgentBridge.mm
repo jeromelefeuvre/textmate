@@ -175,6 +175,8 @@ static void* kKVOContext = &kKVOContext;
 		else if([state[@"agent"] isKindOfClass:[NSString class]])
 			pane.restoredTabAgentIdentifiers = @[ state[@"agent"] ];
 		pane.restoredSelectedTabIndex = [state[@"selected"] integerValue];
+		if([state[@"tabStates"] isKindOfClass:[NSArray class]])
+			pane.restoredTabStates = state[@"tabStates"];
 
 		__weak AgentBridgeWindow* weakWindow = window;
 		pane.environmentProvider = ^NSDictionary*(NSString* agentIdentifier){
@@ -229,13 +231,15 @@ static NSUInteger const kRememberedProjects = 100;
 	NSMutableDictionary* state = [@{ @"visible": @(visible), @"used": NSDate.date } mutableCopy];
 	if(window.pane.isViewLoaded && window.pane.tabAgentIdentifiers.count)
 	{
-		state[@"tabs"]     = window.pane.tabAgentIdentifiers;
-		state[@"selected"] = @(window.pane.selectedTabIndex);
+		state[@"tabs"]      = window.pane.tabAgentIdentifiers;
+		state[@"tabStates"] = window.pane.tabStates;
+		state[@"selected"]  = @(window.pane.selectedTabIndex);
 	}
 	else if(previous[@"tabs"]) // pane hidden before its tabs were restored, or last tab closed
 	{
-		state[@"tabs"]     = previous[@"tabs"];
-		state[@"selected"] = previous[@"selected"] ?: @0;
+		state[@"tabs"]      = previous[@"tabs"];
+		state[@"tabStates"] = previous[@"tabStates"];
+		state[@"selected"]  = previous[@"selected"] ?: @0;
 	}
 
 	NSMutableDictionary* states = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kUserDefaultsAgentPaneStateKey] mutableCopy] ?: [NSMutableDictionary dictionary];
@@ -287,6 +291,7 @@ static NSUInteger const kRememberedProjects = 100;
 	DocumentWindowController* controller = aNotification.object;
 	if(AgentBridgeWindow* window = [_windows objectForKey:controller])
 	{
+		[self rememberPaneStateForWindow:window]; // tab names and sessions as they are now
 		[window.pane shutdown];
 		[window.claudeServer stop];
 		[window.geminiServer stop];
@@ -299,6 +304,7 @@ static NSUInteger const kRememberedProjects = 100;
 {
 	for(AgentBridgeWindow* window in _windows.objectEnumerator.allObjects)
 	{
+		[self rememberPaneStateForWindow:window];
 		[window.pane shutdown];
 		[window.claudeServer stop];
 		[window.geminiServer stop];

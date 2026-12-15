@@ -1,11 +1,11 @@
 # Feature : Antigravity (`agy`) dans le panneau d'agents
 
-Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Give Gemini CLI its icon in the agent pane ».
+Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Restore agent tabs with their names and sessions ».
 Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ## Ce qui existe déjà sur la branche
 
-27 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
+36 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
 
 ### Historique
 
@@ -37,7 +37,16 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 | `18b8d45b` | Icône de Claude Code |
 | `6aa17422` | Icône de Claude (API key) |
 | `9480a50c` | Icône de Antigravity |
-| (ce commit) | Icône de Gemini CLI |
+| `fbb5ddeb` | Icône de Gemini CLI |
+| `1e154ce9` | Réponses des agents en Markdown, messages de l'utilisateur dans un bloc grisé |
+| `263627d2` | Plus de choix d'agent sous les onglets (le « + » suffit), menu contextuel des onglets, icônes visibles dans le menu « + » |
+| `fb6fb93c` | Reprendre une session précédente : bouton 🕘 en haut à droite de la session |
+| `8402725e` | Barre d'onglets du panneau aussi haute que l'en-tête de l'explorateur |
+| `bcc69f15` | Fermer un onglet sans confirmation, même si son agent travaille |
+| `b9143ed7` | Heure d'envoi au-dessus de chaque message de l'utilisateur dans le chat |
+| `7322246f` | Onglets nommés d'après leur session, renommage par double-clic |
+| `d4227c31` | Défilement horizontal des onglets, flèches à droite |
+| (ce commit) | Onglets restaurés avec leur nom et leur session à la réouverture |
 
 ### Architecture
 
@@ -84,11 +93,13 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 - Point d'attention validé par l'utilisateur : rebond du Dock quand Claude Code demande une permission depuis une autre application, point sur l'onglet Claude Code en arrière-plan avec la fenêtre de diff.
 - Nouvelle zone de saisie et écran d'accueil validés par l'utilisateur sur des onglets Antigravity, y compris restaurés à la réouverture. L'alerte de quota n'a pas pu être déclenchée.
 - Codex par l'adaptateur ACP validé par l'utilisateur (chat et revue de diff). L'adaptateur Claude (`@agentclientprotocol/claude-agent-acp`) a ensuite été intégré comme « Claude (chat) » et validé par l'utilisateur (voir section 8).
+- Rendu Markdown du chat validé par l'utilisateur dans un onglet Codex, après correction de la largeur des blocs.
+- Suppression du choix d'agent sous les onglets, menu contextuel et icônes du menu « + » : commités à la demande de l'utilisateur.
 - Une compilation a signalé des warnings préexistants dans des fichiers hors de ce changement (tableaux variables C++, API AppKit dépréciée, variable inutilisée). Un warning de capture forte introduit dans la revue ACP a été corrigé; les fichiers ObjC++ modifiés ont ensuite compilé sans ce warning.
 
 ### Tests automatisés
 
-`AgentBridge_test` : 42 tests, tous passés (`build/Frameworks/AgentBridge/AgentBridge_tests --no-parallel -v`). Fichiers : `t_agent_diff.cc`, `t_anthropic_support.mm`, `t_agent_pty.mm` (dont un test qui vérifie qu'un descripteur ouvert après la fin d'un agent n'est pas touché), `t_gemini_http.mm` (dont `GeminiTruncateUTF8`), `t_agent_write_file.mm` (lien symbolique suivi, permissions conservées, dossiers créés, et `test_mention_text` pour la référence `@chemin#L5-10`) et `t_acp_permission.mm` (extraction et reconstruction des diffs ACP).
+`AgentBridge_test` : 53 tests, tous passés (`build/Frameworks/AgentBridge/AgentBridge_tests --no-parallel -v`). Fichiers : `t_agent_diff.cc`, `t_anthropic_support.mm`, `t_agent_pty.mm` (dont un test qui vérifie qu'un descripteur ouvert après la fin d'un agent n'est pas touché), `t_gemini_http.mm` (dont `GeminiTruncateUTF8`), `t_agent_write_file.mm` (lien symbolique suivi, permissions conservées, dossiers créés, et `test_mention_text` pour la référence `@chemin#L5-10`) `t_acp_permission.mm` (extraction et reconstruction des diffs ACP) et `t_agent_markdown.mm` (une ligne par ligne source, styles en ligne, liens, titres et listes, blocs de code, bloc non fermé, largeur d'un bloc de code mesurée par la mise en page) et `t_agent_session_history.mm` (nom du dossier de projet de Claude Code, titres, ordre, limite, sessions vides ignorées, titre d'onglet tiré d'une question, existence d'une session Claude Code). Les sources de test doivent rester ASCII (`\u2022` plutôt que « • ») : `bin/gen_test` refuse les autres octets selon la locale.
 
 ### Revue de code
 
@@ -195,7 +206,8 @@ Scripts de sonde utilisés (à recréer si besoin, ils étaient dans un scratchp
 
 ### 7. Icônes des agents — terminé
 
-- Chaque onglet du panneau affiche l'icône de son agent (14 pt) avant son nom ; le menu de choix de l'agent aussi (16 pt). Validé par l'utilisateur.
+- Chaque onglet du panneau affiche l'icône de son agent (14 pt) avant son nom ; le menu « + » aussi (16 pt). Validé par l'utilisateur.
+- Piège : ce macOS n'affiche pas `NSMenuItem.image` dans un menu surgissant (vérifié avec un programme minimal, symbole système compris). L'icône est mise dans `attributedTitle` comme `NSTextAttachment`, qui s'affiche. Les symboles de repli sont colorés (`configurationWithHierarchicalColor:`) : une image modèle s'afficherait en noir dans un titre.
 - `AgentPaneAgent iconOfSize:` prend l'icône de l'application de l'agent si elle est installée (`NSWorkspace URLForApplicationWithBundleIdentifier:`), sinon un symbole SF ; aucun logo n'est intégré à TextMate. Résultat mis en cache par agent et par taille.
 - Sans correspondance, l'icône est une pièce de puzzle (`puzzlepiece.extension`) : c'est le cas de l'agent ACP personnalisé.
 - Un commit par agent ajoute sa correspondance :
@@ -216,6 +228,53 @@ Scripts de sonde utilisés (à recréer si besoin, ils étaient dans un scratchp
 - Sans agent terminal installé, l'agent par défaut se rabat sur Antigravity puis Codex.
 - « Claude (chat) » (`AgentPaneAgent.claudeACPAgent`, identifiant `claude-acp`) lance `npx -y @agentclientprotocol/claude-agent-acp` dans le chat. Il est proposé si `claude` et npm sont installés ; une erreur de session suggère `claude` puis `/login`. Claude Code reste dans le terminal à côté : il porte l'intégration IDE (`openDiff`, sélection), le hook de notification et la référence ⌥⌘K tapée dans sa saisie.
 - **Réserve :** l'adaptateur repose sur le Claude Agent SDK et réutilise la connexion de Claude Code. Les conditions du SDK interdisent à un produit tiers d'offrir la connexion claude.ai sans accord d'Anthropic : acceptable pour l'usage personnel de l'utilisateur, à revoir (clé API, ou retrait de l'entrée) avant toute distribution de TextMate.
+
+### 9. Réponses en Markdown — terminé
+
+- Tous les onglets chat. `AgentMarkdownAttributedString` (`AgentMarkdown.mm`) rend ligne par ligne : titres, listes à puces et numérotées (retrait des sous-listes), citations, blocs de code délimités (fond gris, chasse fixe, langage en petit), séparateurs, tableaux gardés en chasse fixe. Le texte de chaque ligne passe par l'analyseur Markdown en ligne de Foundation (`NSAttributedStringMarkdownInterpretedSyntaxInlineOnlyPreservingWhitespace`) : gras, italique, code, barré, liens cliquables.
+- Le résultat a exactement une ligne par ligne source : la réponse en cours est gardée en Markdown et rendue à nouveau à chaque morceau reçu, au plus une fois par passage de la boucle d'événements (`appendReplyText:` / `renderReply`). Tout autre ajout à la conversation (pensée, outil, message) termine la réponse. Un bloc de code non fermé va jusqu'à la fin.
+- Les messages de l'utilisateur sont dans un bloc grisé décalé à gauche (`NSTextBlock`, un par message), sans « You: », y compris ceux rejoués à la reprise d'une session.
+- Piège : un `NSTextBlock` sans largeur prend celle d'une lettre (texte sur une colonne). Les blocs ont une largeur de 100 % ; marge et remplissage sont déduits par la mise en page.
+- Chaque message envoyé est précédé de son heure d'envoi (format du système, avec les secondes), en petit, grisée et alignée à droite (`appendTimestamp:`). Les messages rejoués à la reprise d'une session n'en ont pas : ACP ne transmet pas l'heure d'envoi. Onglets terminal non concernés.
+- Limites : coins droits, pas de coloration syntaxique, tableaux sans grille. Aller plus loin demanderait une vue web à la place de `NSTextView`.
+
+### 10. Un seul choix d'agent : le « + » — terminé
+
+- La barre d'onglets a la hauteur de l'en-tête de l'explorateur de fichiers : `OakScaledUIMetric(23)` (15 pt et 4 pt de marge en haut et en bas), le trait de séparation en dessous. Calculée à l'ouverture du panneau : un changement d'échelle d'interface s'applique à la prochaine fenêtre.
+- La ligne de choix de l'agent sous les onglets (`NSPopUpButton`) est supprimée : elle doublait le « + ». On ne change plus l'agent d'un onglet existant (`takeAgentFrom:` supprimé) : on ouvre un onglet avec « + ».
+- Fermer un onglet l'arrête sans confirmation, même si son agent travaille : la session reste dans l'historique de l'agent (bouton 🕘), sauf pour Claude (API key) dont la conversation est perdue. Redémarrer demande toujours confirmation.
+- « Restart <agent> », qui était dans ce menu, passe dans le menu contextuel de l'onglet (clic droit), avec « Close Tab » (`AgentPaneTabItemView.menuProvider`, `menuForTab:`).
+
+### 11. Reprendre une session précédente — terminé
+
+- Bouton 🕘 (`clock.arrow.circlepath`) par-dessus la session, en haut à droite (`_historyButton` au-dessus de `_body`, dans `bodyArea`). Il agit sur l'onglet affiché et n'apparaît pas pour un agent sans historique (Claude (API key)).
+- Claude Code : les 15 dernières sessions du projet, titre et date relative ; le choix relance l'onglet avec `--resume <id>` (`AgentPaneTab.resumeArguments`, utilisé une fois au démarrage, avant l'ajout du hook de notification). « Show All Sessions… » relance avec `--resume` seul (liste de Claude Code).
+- Lecture des sessions (`AgentSessionHistory.mm`) : `$CLAUDE_CONFIG_DIR` ou `~/.claude`, puis `projects/<chemin du projet, tout caractère autre qu'une lettre ou un chiffre remplacé par « - »>/<id>.jsonl`, triés par date de modification. Titre : `custom-title` (`/rename`), sinon `ai-title`, sinon le premier texte saisi (hors `isMeta` et commandes). Sessions sans texte ignorées. Si rien n'est trouvé, le chemin aux liens symboliques résolus est essayé. Format propre à Claude Code, non documenté.
+- Gemini CLI : « Resume Latest Session » (`--resume latest`).
+- Agents chat ACP : la liste `session/list` (`AgentChatViewController.previousSessions`, date `updatedAt`), reprise par `resumePreviousSession:`. « Resume Session » a quitté le « + » de la zone de saisie.
+- Les dates sont dans le titre attribué de l'élément de menu, grisées.
+
+### 12. Onglets nommés d'après leur session — terminé
+
+- Nom affiché : celui donné par l'utilisateur (`customTitle`), sinon le nom automatique de la session (`automaticTitle`), sinon le nom de l'agent numéroté. Bulle d'aide : nom complet suivi de l'agent.
+- Agents chat : résumé du premier message envoyé (`AgentTabTitleForPrompt` : une ligne, coupée sur un mot vers 28 caractères), remplacé par le titre que l'agent donne à sa session (ACP `session_info_update.title`, méthode facultative `agentSession:didUpdateTitle:`). À la reprise d'une session, son titre.
+- Claude Code : le titre de terminal qu'il pose (OSC 0/2, `term.onTitleChange` → `AgentTerminalView.titleHandler`), sans le symbole d'état devant (« ✳ Commande ls en bash »). « Claude Code » seul est ignoré. Gemini CLI garde le nom de l'agent.
+- Renommer : double-clic sur l'onglet ou clic droit → « Rename Tab… » ; Entrée valide, Échap annule, un nom vide rend le nom automatique.
+- Redémarrer un onglet efface le nom automatique, garde celui de l'utilisateur.
+
+### 13. Défilement des onglets — terminé
+
+- Barre : [onglets qui défilent] [+] … [◀ ▶] [masquer le panneau]. Les onglets sont dans un `NSScrollView` sans barre de défilement (`AgentPaneTabScrollView`) aussi large qu'eux tant que la place suffit (contrainte de largeur à priorité 249, compression 248) ; le « + » les suit. Le « + », les flèches et le bouton de masquage ne défilent pas.
+- Flèches visibles seulement quand les onglets débordent, grisées au bout ; chacune fait apparaître l'onglet caché suivant (animation 0,15 s). Trackpad, et molette (défilement vertical converti en horizontal).
+- L'onglet sélectionné défile pour rester visible (`scrollTabVisible:`). L'état des flèches suit les changements de taille et de position (notifications de cadre et de limites).
+
+### 14. Onglets restaurés avec leur nom et leur session — terminé
+
+- `agentPaneState` garde, à côté de `tabs`, un `tabStates` par onglet : `title` (nom donné par l'utilisateur), `automaticTitle`, `session`. Enregistré à chaque changement d'état et à la fermeture de la fenêtre ou de TextMate (`rememberPaneStateForWindow:` avant `shutdown`).
+- Claude Code : TextMate fixe l'identifiant d'une nouvelle session (`--session-id <uuid>`) et la reprend à la réouverture (`--resume <uuid>`) si son fichier existe encore (`AgentClaudeCodeSessionExists`, chemin résolu compris) ; sinon nouvelle session. Une reprise choisie dans 🕘 met à jour l'identifiant. Un `/clear` ou `/resume` fait dans Claude Code n'est pas vu.
+- Agents chat ACP : la session courante (`currentSessionId`) est reprise après le démarrage (`AcpClient resumeSessionWhenReady:`, file `_whenReady`). L'agent crée d'abord une session vide, qui peut apparaître dans sa liste.
+- Gemini CLI et Claude (API key) : seul le nom est gardé. « Restart » démarre toujours une nouvelle session.
+- Validé par l'utilisateur.
 
 ## Contraintes du projet (rappel)
 

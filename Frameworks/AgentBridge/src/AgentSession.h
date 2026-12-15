@@ -27,6 +27,8 @@ typedef NS_ENUM(NSInteger, AgentSessionState) {
 - (void)agentSessionDidCancelPendingPermission:(id <AgentSession>)session;
 - (void)agentSession:(id <AgentSession>)session didUpdateConfiguration:(NSArray<NSDictionary*>*)configOptions modes:(NSDictionary*)modes models:(NSDictionary*)models;
 - (void)agentSession:(id <AgentSession>)session didUpdateAvailableSessions:(NSArray<NSDictionary*>*)sessions;
+@optional
+- (void)agentSession:(id <AgentSession>)session didUpdateTitle:(NSString*)title; // ACP session_info_update
 @end
 
 @protocol AgentSession <NSObject>

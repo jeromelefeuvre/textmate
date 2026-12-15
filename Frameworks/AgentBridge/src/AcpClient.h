@@ -21,4 +21,5 @@
 - (void)setLegacyMode:(NSString*)modeId;
 - (void)setLegacyModel:(NSString*)modelId;
 - (void)resumeSession:(NSDictionary*)sessionInfo;
+- (void)resumeSessionWhenReady:(NSDictionary*)sessionInfo; // once the agent has started
 @end

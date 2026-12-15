@@ -5,6 +5,8 @@
 #import "AcpPermissionSupport.h"
 #import "AnthropicSupport.h"
 #import "AcpClient.h"
+#import "AgentMarkdown.h"
+#import "AgentSessionHistory.h"
 
 // A label drawn over the message box that lets clicks through to it.
 @interface AgentPassThroughLabel : NSTextField
@@ -62,6 +64,11 @@
 	BOOL _lastWasThought;
 	BOOL _lastWasUser;
 	BOOL _atLineStart;
+	NSUInteger _replyStart;       // where the agent reply being streamed starts in the transcript, NSNotFound when none
+	NSMutableString* _replyText;  // its Markdown so far
+	BOOL _replyRenderScheduled;
+	NSTextBlock* _userBlock;      // background of the user's message being shown
+	BOOL _sentMessage;            // the tab has been named after the first one
 	NSAlert* _permissionAlert;
 	AgentDiffReview* _permissionReview;
 	NSArray<NSDictionary*>* _configOptions;
@@ -101,6 +108,7 @@ static BOOL IsQuotaMessage (NSString* message)
 	{
 		_context     = context;
 		_atLineStart = YES;
+		_replyStart  = NSNotFound;
 		_client      = session;
 		_client.delegate = self;
 	}
@@ -487,10 +495,59 @@ static BOOL IsQuotaMessage (NSString* message)
 // = Transcript =
 // ==============
 
+- (BOOL)isScrolledToBottom
+{
+	NSScrollView* scrollView = self.transcript.enclosingScrollView;
+	return NSMaxY(scrollView.contentView.bounds) >= NSHeight(self.transcript.frame) - 20;
+}
+
+// The agent's reply is kept as Markdown and rendered again (at most once per
+// run loop pass) as it streams in; anything else appended ends it.
+- (void)appendReplyText:(NSString*)text
+{
+	if(_replyStart == NSNotFound)
+	{
+		_replyStart = self.transcript.textStorage.length;
+		_replyText  = [NSMutableString string];
+	}
+	[_replyText appendString:text];
+	if(_replyRenderScheduled)
+		return;
+	_replyRenderScheduled = YES;
+	dispatch_async(dispatch_get_main_queue(), ^{
+		[self renderReply];
+	});
+}
+
+- (void)renderReply
+{
+	_replyRenderScheduled = NO;
+	if(_replyStart == NSNotFound)
+		return;
+	NSTextStorage* storage = self.transcript.textStorage;
+	BOOL atBottom = self.isScrolledToBottom;
+	NSAttributedString* rendered = AgentMarkdownAttributedString(_replyText, [NSFont systemFontOfSize:NSFont.systemFontSize]);
+	[storage replaceCharactersInRange:NSMakeRange(_replyStart, storage.length - _replyStart) withAttributedString:rendered];
+	self.welcome.hidden = YES;
+	_atLineStart = _replyText.length == 0 || [_replyText hasSuffix:@"\n"];
+	if(atBottom)
+		[self.transcript scrollRangeToVisible:NSMakeRange(storage.length, 0)];
+}
+
+- (void)endReply
+{
+	if(_replyStart == NSNotFound)
+		return;
+	[self renderReply];
+	_replyStart = NSNotFound;
+	_replyText  = nil;
+}
+
 - (void)append:(NSString*)text attributes:(NSDictionary*)attributes
 {
 	if(!text.length)
 		return;
+	[self endReply];
 	NSTextStorage* storage = self.transcript.textStorage;
 	NSScrollView* scrollView = self.transcript.enclosingScrollView;
 	BOOL atBottom = NSMaxY(scrollView.contentView.bounds) >= NSHeight(self.transcript.frame) - 20;
@@ -513,7 +570,52 @@ static BOOL IsQuotaMessage (NSString* message)
 - (NSDictionary*)bodyAttributes   { return @{ NSFontAttributeName: [NSFont systemFontOfSize:NSFont.systemFontSize], NSForegroundColorAttributeName: NSColor.textColor }; }
 - (NSDictionary*)thoughtAttributes { return @{ NSFontAttributeName: [NSFont systemFontOfSize:NSFont.smallSystemFontSize], NSForegroundColorAttributeName: NSColor.tertiaryLabelColor }; }
 - (NSDictionary*)metaAttributes    { return @{ NSFontAttributeName: [NSFont systemFontOfSize:NSFont.smallSystemFontSize weight:NSFontWeightMedium], NSForegroundColorAttributeName: NSColor.secondaryLabelColor }; }
-- (NSDictionary*)userAttributes    { return @{ NSFontAttributeName: [NSFont systemFontOfSize:NSFont.systemFontSize weight:NSFontWeightSemibold], NSForegroundColorAttributeName: NSColor.controlAccentColor }; }
+// The user's messages sit in a shaded block, inset from the left.
+- (NSDictionary*)userAttributes
+{
+	if(!_userBlock)
+	{
+		_userBlock = [NSTextBlock new];
+		_userBlock.backgroundColor = NSColor.quaternarySystemFillColor;
+		[_userBlock setValue:100 type:NSTextBlockPercentageValueType forDimension:NSTextBlockWidth]; // a block without a width is as narrow as a letter
+		[_userBlock setWidth:8 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding];
+		[_userBlock setWidth:8 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockMargin edge:NSMinYEdge];
+		[_userBlock setWidth:8 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockMargin edge:NSMaxYEdge];
+		[_userBlock setWidth:32 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockMargin edge:NSMinXEdge];
+	}
+	NSMutableParagraphStyle* style = [NSMutableParagraphStyle new];
+	style.textBlocks = @[ _userBlock ];
+	return @{ NSFontAttributeName: [NSFont systemFontOfSize:NSFont.systemFontSize], NSForegroundColorAttributeName: NSColor.textColor, NSParagraphStyleAttributeName: style };
+}
+
+// The time it was sent, small and right-aligned above the message. Messages
+// replayed when a session is resumed come without one: ACP does not say
+// when they were sent.
+- (void)appendTimestamp:(NSDate*)date
+{
+	static NSDateFormatter* formatter = ^{
+		NSDateFormatter* formatter = [NSDateFormatter new];
+		formatter.dateStyle = NSDateFormatterNoStyle;
+		formatter.timeStyle = NSDateFormatterMediumStyle;
+		return formatter;
+	}();
+	NSMutableParagraphStyle* style = [NSMutableParagraphStyle new];
+	style.alignment              = NSTextAlignmentRight;
+	style.paragraphSpacingBefore = 8;
+	[self appendBlock:[formatter stringFromDate:date] attributes:@{
+		NSFontAttributeName:            [NSFont monospacedDigitSystemFontOfSize:NSFont.smallSystemFontSize - 1 weight:NSFontWeightRegular],
+		NSForegroundColorAttributeName: NSColor.tertiaryLabelColor,
+		NSParagraphStyleAttributeName:  style,
+	}];
+}
+
+- (void)appendUserMessage:(NSString*)text
+{
+	[self appendTimestamp:NSDate.date];
+	_userBlock = nil; // a block of its own
+	[self appendBlock:text attributes:[self userAttributes]];
+	_lastWasUser = NO;
+}
 - (NSDictionary*)errorAttributes   { return @{ NSFontAttributeName: [NSFont systemFontOfSize:NSFont.smallSystemFontSize], NSForegroundColorAttributeName: NSColor.systemRedColor }; }
 
 // ===========
@@ -535,7 +637,10 @@ static BOOL IsQuotaMessage (NSString* message)
 		return;
 
 	[self setMessage:@""];
-	[self appendBlock:[@"\n" stringByAppendingString:text] attributes:[self userAttributes]];
+	[self appendUserMessage:text];
+	if(!_sentMessage && self.titleHandler)
+		self.titleHandler(AgentTabTitleForPrompt(text), NO);
+	_sentMessage = YES;
 	[_client sendPrompt:text includeSelection:self.includeSelection.state == NSControlStateValueOn];
 }
 
@@ -580,13 +685,20 @@ static BOOL IsQuotaMessage (NSString* message)
 	if(isThought != _lastWasThought && !_atLineStart)
 		[self append:@"\n" attributes:[self bodyAttributes]];
 	_lastWasThought = isThought;
-	[self append:text attributes:isThought ? [self thoughtAttributes] : [self bodyAttributes]];
+	if(isThought)
+		[self append:text attributes:[self thoughtAttributes]];
+	else
+		[self appendReplyText:text];
 }
 
 - (void)agentSession:(id <AgentSession>)session didReceiveUserText:(NSString*)text isFirstChunk:(BOOL)isFirstChunk
 {
 	if(isFirstChunk)
-		[self appendBlock:@"You:" attributes:[self userAttributes]];
+	{
+		_userBlock = nil;
+		if(!_atLineStart)
+			[self append:@"\n" attributes:[self bodyAttributes]];
+	}
 	[self append:text attributes:[self userAttributes]];
 	_lastWasUser = YES;
 }
@@ -645,6 +757,12 @@ static BOOL IsQuotaMessage (NSString* message)
 	[self updateConfigurationTitle];
 }
 
+- (void)agentSession:(id <AgentSession>)session didUpdateTitle:(NSString*)title
+{
+	if(self.titleHandler)
+		self.titleHandler(title, YES);
+}
+
 - (void)agentSession:(id <AgentSession>)session didUpdateAvailableSessions:(NSArray<NSDictionary*>*)sessions
 {
 	NSMutableArray* previousSessions = [NSMutableArray array];
@@ -655,8 +773,8 @@ static BOOL IsQuotaMessage (NSString* message)
 	_availableSessions = previousSessions;
 }
 
-// "+": the selection toggle, a reference to the current file, and the
-// previous sessions to resume.
+// "+": the selection toggle and a reference to the current file. Previous
+// sessions are in the pane's history button.
 - (void)showAddMenu:(NSButton*)sender
 {
 	NSMenu* menu = [NSMenu new];
@@ -669,23 +787,6 @@ static BOOL IsQuotaMessage (NSString* message)
 	mention.enabled = _context.currentSelection.path != nil;
 	menu.autoenablesItems = NO;
 
-	NSMenu* sessions = [NSMenu new];
-	for(NSDictionary* session in _availableSessions)
-	{
-		NSString* sessionId = session[@"sessionId"];
-		if(![sessionId isKindOfClass:[NSString class]] || [sessionId isEqual:((AcpClient*)_client).currentSessionId]) continue;
-		NSString* title = [session[@"title"] isKindOfClass:[NSString class]] ? session[@"title"] : [sessionId substringToIndex:MIN(sessionId.length, 16)];
-		NSMenuItem* item = [sessions addItemWithTitle:title action:@selector(resumeSessionFromMenu:) keyEquivalent:@""];
-		item.target = self;
-		item.representedObject = session;
-		item.toolTip = sessionId;
-	}
-	if(sessions.numberOfItems)
-	{
-		[menu addItem:NSMenuItem.separatorItem];
-		NSMenuItem* parent = [menu addItemWithTitle:@"Resume Session" action:nil keyEquivalent:@""];
-		parent.submenu = sessions;
-	}
 	[menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSHeight(sender.bounds) + 4) inView:sender];
 }
 
@@ -700,9 +801,50 @@ static BOOL IsQuotaMessage (NSString* message)
 		[self insertReference:[AgentMentionText(path, _context.workspaceFolders, -1, 0, 0) stringByAppendingString:@" "]];
 }
 
-- (void)resumeSessionFromMenu:(NSMenuItem*)sender
+- (BOOL)canResumeSessions
 {
-	NSDictionary* session = sender.representedObject;
+	return [_client respondsToSelector:@selector(resumeSession:)];
+}
+
+- (NSArray<NSDictionary*>*)previousSessions
+{
+	NSMutableArray* sessions = [NSMutableArray array];
+	for(NSDictionary* session in _availableSessions)
+	{
+		if([session[@"sessionId"] isKindOfClass:[NSString class]] && ![session[@"sessionId"] isEqual:((AcpClient*)_client).currentSessionId])
+			[sessions addObject:session];
+	}
+	return sessions;
+}
+
+- (NSString*)currentSessionId
+{
+	return [_client respondsToSelector:@selector(currentSessionId)] ? [(AcpClient*)_client currentSessionId] : nil;
+}
+
+- (void)resumeSessionWhenReady:(NSDictionary*)session
+{
+	if(![_client respondsToSelector:@selector(resumeSessionWhenReady:)])
+		return;
+	[self prepareToResume:session];
+	[(AcpClient*)_client resumeSessionWhenReady:session];
+}
+
+- (void)resumePreviousSession:(NSDictionary*)session
+{
+	[self prepareToResume:session];
+	if([_client respondsToSelector:@selector(resumeSession:)])
+		[(AcpClient*)_client resumeSession:session];
+}
+
+// The transcript is replaced by the session the agent replays.
+- (void)prepareToResume:(NSDictionary*)session
+{
+	_sentMessage = YES; // named after the resumed session
+	if([session[@"title"] isKindOfClass:[NSString class]] && [session[@"title"] length] && self.titleHandler)
+		self.titleHandler(AgentTabTitleForPrompt(session[@"title"]), YES);
+	_replyStart = NSNotFound;
+	_replyText  = nil;
 	[self.transcript.textStorage setAttributedString:[NSAttributedString new]];
 	[self updateWelcome];
 	_atLineStart = YES;
@@ -710,8 +852,6 @@ static BOOL IsQuotaMessage (NSString* message)
 	_lastWasThought = NO;
 	NSString* title = [session[@"title"] isKindOfClass:[NSString class]] ? session[@"title"] : @"Previous session";
 	[self appendBlock:[NSString stringWithFormat:@"Resuming: %@", title] attributes:[self metaAttributes]];
-	if([_client respondsToSelector:@selector(resumeSession:)])
-		[(AcpClient*)_client resumeSession:session];
 }
 
 - (NSArray<NSDictionary*>*)flattenedOptions:(NSArray*)options

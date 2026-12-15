@@ -1,5 +1,6 @@
-// The agent pane along the right edge of a project window: a picker for the
-// agent at the top, the agent below.
+// The agent pane along the right edge of a project window: its tabs at the
+// top (+ opens a tab on an agent; a tab's context menu restarts or closes
+// it), the agent of the selected tab below.
 //
 // Command-line agents (Claude Code, Gemini CLI) run in an embedded terminal
 // with their own interface and their own sign-in; TextMate only hosts them.
@@ -25,8 +26,13 @@
 // one to select. A restored tab starts its agent when first shown.
 @property (nonatomic, copy) NSArray<NSString*>* restoredTabAgentIdentifiers;
 @property (nonatomic) NSInteger restoredSelectedTabIndex;
+// For each restored tab, in the same order: its names and its session
+// ("title", "automaticTitle", "session"), as tabStates gave them. A tab
+// whose session can still be found resumes it.
+@property (nonatomic, copy) NSArray<NSDictionary*>* restoredTabStates;
 
 @property (nonatomic, readonly) NSArray<NSString*>* tabAgentIdentifiers;
+@property (nonatomic, readonly) NSArray<NSDictionary*>* tabStates;
 @property (nonatomic, readonly) NSInteger selectedTabIndex;
 // Called when tabs are opened, closed, selected or change agent.
 @property (nonatomic, copy) void(^stateChangeHandler)(void);

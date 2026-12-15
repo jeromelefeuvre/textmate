@@ -192,6 +192,16 @@ static NSInteger const kProtocolVersion = 1;
 	}];
 }
 
+- (void)resumeSessionWhenReady:(NSDictionary*)sessionInfo
+{
+	if(_state == AgentSessionStateReady)
+		return [self resumeSession:sessionInfo];
+	__weak AcpClient* weakSelf = self;
+	[_whenReady addObject:^{
+		[weakSelf resumeSession:sessionInfo];
+	}];
+}
+
 - (void)resumeSession:(NSDictionary*)sessionInfo
 {
 	NSString* sessionId = sessionInfo[@"sessionId"];
@@ -395,6 +405,8 @@ static NSString* TextOfContent (id content)
 	}
 	else if([kind isEqualToString:@"session_info_update"])
 	{
+		if([update[@"title"] isKindOfClass:[NSString class]] && [update[@"title"] length] && [self.delegate respondsToSelector:@selector(agentSession:didUpdateTitle:)])
+			[self.delegate agentSession:self didUpdateTitle:update[@"title"]];
 		[self refreshSessionList];
 	}
 }
