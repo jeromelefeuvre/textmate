@@ -2,6 +2,8 @@
 #import <settings/settings.h>
 #import <test/jail.h>
 #import <objc/message.h>
+#import "../src/AgentCustomAgents.h"
+#import "../src/Keys.h"
 
 // Selects a pane the way a toolbar item or the Show Tab menu does.
 static void selectPane (Preferences* preferences, NSString* identifier)
@@ -58,4 +60,34 @@ void test_window_is_resizable_only_for_panes_that_can_grow ()
 	[window orderOut:nil];
 	OAK_ASSERT_EQ(afterwards.width, minimum.width);
 	OAK_ASSERT_EQ(afterwards.height, minimum.height);
+}
+
+// The single ACP command of earlier versions becomes the first custom agent,
+// keeping the identifier restored tabs refer to.
+void test_custom_agents_migrate_the_acp_command ()
+{
+	NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
+	id savedCommand = [defaults objectForKey:kUserDefaultsAgentCommandKey];
+	id savedAgents  = [defaults objectForKey:kUserDefaultsCustomAgentsKey];
+
+	[defaults removeObjectForKey:kUserDefaultsCustomAgentsKey];
+	[defaults setObject:@"  /usr/local/bin/my-agent --acp " forKey:kUserDefaultsAgentCommandKey];
+	NSArray* agents = AgentCustomAgents();
+	OAK_ASSERT_EQ(agents.count, 1);
+	OAK_ASSERT([agents[0][@"identifier"] isEqualToString:@"acp"]);
+	OAK_ASSERT([agents[0][@"name"] isEqualToString:@"my-agent"]);
+	OAK_ASSERT([agents[0][@"command"] isEqualToString:@"/usr/local/bin/my-agent --acp"]);
+	OAK_ASSERT([agents[0][@"kind"] isEqualToString:AgentCustomAgentKindACP]);
+	OAK_ASSERT(![defaults objectForKey:kUserDefaultsAgentCommandKey]);
+
+	AgentSetCustomAgents(@[ @{ @"identifier": @"x", @"name": @"X", @"command": @"x", @"kind": @"terminal" }, @{ @"name": @"no identifier" } ]);
+	agents = AgentCustomAgents();
+	OAK_ASSERT_EQ(agents.count, 1);
+	OAK_ASSERT([agents[0][@"kind"] isEqualToString:AgentCustomAgentKindTerminal]);
+	OAK_ASSERT([AgentNewCustomAgent()[@"identifier"] hasPrefix:@"custom-"]);
+	OAK_ASSERT([AgentCustomAgentDefaultName(@"npx -y @agentclientprotocol/codex-acp") isEqualToString:@"codex-acp"]);
+	OAK_ASSERT([AgentCustomAgentDefaultName(@"  ") isEqualToString:@"Custom agent"]);
+
+	[defaults setObject:savedCommand forKey:kUserDefaultsAgentCommandKey];
+	[defaults setObject:savedAgents forKey:kUserDefaultsCustomAgentsKey];
 }

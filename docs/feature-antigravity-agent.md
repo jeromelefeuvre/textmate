@@ -1,11 +1,11 @@
 # Feature : Antigravity (`agy`) dans le panneau d'agents
 
-Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Restore agent tabs with their names and sessions ».
+Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Let users add their own agents ».
 Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ## Ce qui existe déjà sur la branche
 
-36 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
+37 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
 
 ### Historique
 
@@ -46,7 +46,8 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 | `b9143ed7` | Heure d'envoi au-dessus de chaque message de l'utilisateur dans le chat |
 | `7322246f` | Onglets nommés d'après leur session, renommage par double-clic |
 | `d4227c31` | Défilement horizontal des onglets, flèches à droite |
-| (ce commit) | Onglets restaurés avec leur nom et leur session à la réouverture |
+| `b253aed2` | Onglets restaurés avec leur nom et leur session à la réouverture |
+| (ce commit) | Agents personnalisés dans Préférences → Agents (chat ACP ou terminal) |
 
 ### Architecture
 
@@ -99,7 +100,7 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ### Tests automatisés
 
-`AgentBridge_test` : 53 tests, tous passés (`build/Frameworks/AgentBridge/AgentBridge_tests --no-parallel -v`). Fichiers : `t_agent_diff.cc`, `t_anthropic_support.mm`, `t_agent_pty.mm` (dont un test qui vérifie qu'un descripteur ouvert après la fin d'un agent n'est pas touché), `t_gemini_http.mm` (dont `GeminiTruncateUTF8`), `t_agent_write_file.mm` (lien symbolique suivi, permissions conservées, dossiers créés, et `test_mention_text` pour la référence `@chemin#L5-10`) `t_acp_permission.mm` (extraction et reconstruction des diffs ACP) et `t_agent_markdown.mm` (une ligne par ligne source, styles en ligne, liens, titres et listes, blocs de code, bloc non fermé, largeur d'un bloc de code mesurée par la mise en page) et `t_agent_session_history.mm` (nom du dossier de projet de Claude Code, titres, ordre, limite, sessions vides ignorées, titre d'onglet tiré d'une question, existence d'une session Claude Code). Les sources de test doivent rester ASCII (`\u2022` plutôt que « • ») : `bin/gen_test` refuse les autres octets selon la locale.
+`AgentBridge_test` : 53 tests, tous passés (`build/Frameworks/AgentBridge/AgentBridge_tests --no-parallel -v`). Fichiers : `t_agent_diff.cc`, `t_anthropic_support.mm`, `t_agent_pty.mm` (dont un test qui vérifie qu'un descripteur ouvert après la fin d'un agent n'est pas touché), `t_gemini_http.mm` (dont `GeminiTruncateUTF8`), `t_agent_write_file.mm` (lien symbolique suivi, permissions conservées, dossiers créés, et `test_mention_text` pour la référence `@chemin#L5-10`) `t_acp_permission.mm` (extraction et reconstruction des diffs ACP) et `t_agent_markdown.mm` (une ligne par ligne source, styles en ligne, liens, titres et listes, blocs de code, bloc non fermé, largeur d'un bloc de code mesurée par la mise en page) et `t_agent_session_history.mm` (nom du dossier de projet de Claude Code, titres, ordre, limite, sessions vides ignorées, titre d'onglet tiré d'une question, existence d'une session Claude Code). `Preferences_test` couvre aussi la migration de l'ancien réglage ACP vers les agents personnalisés et leur nom par défaut. Les sources de test doivent rester ASCII (`\u2022` plutôt que « • ») : `bin/gen_test` refuse les autres octets selon la locale.
 
 ### Revue de code
 
@@ -274,6 +275,13 @@ Scripts de sonde utilisés (à recréer si besoin, ils étaient dans un scratchp
 - Claude Code : TextMate fixe l'identifiant d'une nouvelle session (`--session-id <uuid>`) et la reprend à la réouverture (`--resume <uuid>`) si son fichier existe encore (`AgentClaudeCodeSessionExists`, chemin résolu compris) ; sinon nouvelle session. Une reprise choisie dans 🕘 met à jour l'identifiant. Un `/clear` ou `/resume` fait dans Claude Code n'est pas vu.
 - Agents chat ACP : la session courante (`currentSessionId`) est reprise après le démarrage (`AcpClient resumeSessionWhenReady:`, file `_whenReady`). L'agent crée d'abord une session vide, qui peut apparaître dans sa liste.
 - Gemini CLI et Claude (API key) : seul le nom est gardé. « Restart » démarre toujours une nouvelle session.
+- Validé par l'utilisateur.
+
+### 15. Agents personnalisés — terminé
+
+- Préférences → Agents, ligne « Custom agents » : tableau Name / Shown in / Command, boutons + et −, enregistrement immédiat. « Shown in » : Chat (agent ACP sur stdio, chat de TextMate) ou Terminal (n'importe quel agent en ligne de commande, terminal intégré). Remplace le champ unique « ACP agent ».
+- Modèle partagé `AgentCustomAgents.{h,mm}` (framework Preferences) : tableau de dictionnaires `identifier`, `name`, `command`, `kind` sous la clé `customAgents`. L'ancien `agentCommand` est migré au premier accès en premier agent, identifiant `acp` conservé pour les onglets restaurés, puis supprimé. Nom par défaut tiré de la commande, `npx`/`bunx`/`uvx`/options ignorés (`AgentCustomAgentDefaultName`).
+- Panneau : section « Custom » du menu « + » (agent sans commande grisé, « (no command) »), suivie de « Add Agent… » qui ouvre les Préférences. `AgentPaneAgent.customAgents` est reconstruit à chaque usage ; un onglet ouvert reprend la nouvelle commande ou le nouveau type au prochain affichage. Un agent terminal personnalisé est disponible dès qu'il a une commande (pas de détection d'installation).
 - Validé par l'utilisateur.
 
 ## Contraintes du projet (rappel)

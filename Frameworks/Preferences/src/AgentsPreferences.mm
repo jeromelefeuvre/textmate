@@ -2,6 +2,7 @@
 #import "Keys.h"
 #import "AgentKeychain.h"
 #import "AgentInstallations.h"
+#import "AgentCustomAgents.h"
 #import <OakAppKit/OakUIConstructionFunctions.h>
 
 static NSTextField* HelpLabel (NSString* text)
@@ -28,8 +29,11 @@ static NSTextField* HelpLabel (NSString* text)
 @implementation AgentInstallRow
 @end
 
-@interface AgentsPreferences ()
+@interface AgentsPreferences () <NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate>
 {
+	NSTableView* _customTable;
+	NSSegmentedControl* _customButtons;
+	NSMutableArray<NSMutableDictionary*>* _customAgents;
 	NSSecureTextField* _apiKeyField;
 	NSButton* _removeKeyButton;
 	NSArray<AgentInstallRow*>* _installRows;
@@ -56,7 +60,6 @@ static NSTextField* HelpLabel (NSString* text)
 		self.defaultsProperties = @{
 			@"claudeIDEServerEnabled": kUserDefaultsClaudeIDEServerEnabledKey,
 			@"geminiIDEServerEnabled": kUserDefaultsGeminiIDEServerEnabledKey,
-			@"agentCommand":           kUserDefaultsAgentCommandKey,
 			@"anthropicModel":         kUserDefaultsAnthropicModelKey,
 		};
 	}
@@ -87,11 +90,8 @@ static NSTextField* HelpLabel (NSString* text)
 	[modelComboBox addItemsWithObjectValues:@[ @"claude-opus-5-5", @"claude-sonnet-5-5", @"claude-haiku-5-5", @"claude-fable-5-2" ]];
 	[modelComboBox.widthAnchor constraintEqualToConstant:280].active = YES;
 
-	NSTextField* commandField = [NSTextField textFieldWithString:@""];
-	commandField.placeholderString = @"Command that starts an ACP agent";
-	commandField.font = [NSFont monospacedSystemFontOfSize:NSFont.smallSystemFontSize weight:NSFontWeightRegular];
-	[commandField.widthAnchor constraintEqualToConstant:380].active = YES;
-	NSTextField* commandHelp = HelpLabel(@"Any agent speaking the Agent Client Protocol over stdio. It runs in the project folder through your login shell and appears in the agent pane's picker.");
+	NSView* customAgentsView = [self customAgentsView];
+	NSTextField* commandHelp = HelpLabel(@"Your own agents, listed under “Custom” in the agent pane's + menu. Each command runs in the project folder through your login shell. Chat: an agent speaking the Agent Client Protocol over stdio, shown in TextMate's chat. Terminal: any command-line agent, shown in the embedded terminal.");
 
 	NSMutableArray* installRows = [NSMutableArray array];
 	NSMutableArray* agentGridRows = [NSMutableArray array];
@@ -150,7 +150,7 @@ static NSTextField* HelpLabel (NSString* text)
 		@[ NSGridCell.emptyContentView,         apiKeyHelp     ],
 		@[ OakCreateLabel(@"Model:"),           modelComboBox  ],
 		@[ ],
-		@[ OakCreateLabel(@"ACP agent:"),       commandField   ],
+		@[ OakCreateLabel(@"Custom agents:"),   customAgentsView ],
 		@[ NSGridCell.emptyContentView,         commandHelp    ],
 	]];
 	NSGridView* gridView = [NSGridView gridViewWithViews:gridRows];
@@ -163,7 +163,6 @@ static NSTextField* HelpLabel (NSString* text)
 	[claudeCheckBox bind:NSValueBinding toObject:self withKeyPath:@"claudeIDEServerEnabled" options:nil];
 	[geminiCheckBox bind:NSValueBinding toObject:self withKeyPath:@"geminiIDEServerEnabled" options:nil];
 	[modelComboBox bind:NSValueBinding toObject:self withKeyPath:@"anthropicModel" options:nil];
-	[commandField bind:NSValueBinding toObject:self withKeyPath:@"agentCommand" options:@{ NSContinuouslyUpdatesValueBindingOption: @YES }];
 
 	[self updateAPIKeyState];
 	[self updateInstallRows];
@@ -173,6 +172,147 @@ static NSTextField* HelpLabel (NSString* text)
 
 // The pane is taller than many screens: it scrolls, and the window can be
 // resized to show more of it.
+// =================
+// = Custom agents =
+// =================
+
+static NSString* const kNameColumn    = @"name";
+static NSString* const kCommandColumn = @"command";
+static NSString* const kKindColumn    = @"kind";
+
+- (NSView*)customAgentsView
+{
+	_customAgents = [NSMutableArray array];
+	for(NSDictionary* agent in AgentCustomAgents())
+		[_customAgents addObject:[agent mutableCopy]];
+
+	_customTable = [NSTableView new];
+	_customTable.dataSource = self;
+	_customTable.delegate   = self;
+	_customTable.usesAlternatingRowBackgroundColors = YES;
+	_customTable.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
+	_customTable.style = NSTableViewStyleFullWidth;
+	for(NSArray* column in @[ @[ kNameColumn, @"Name", @110 ], @[ kKindColumn, @"Shown in", @84 ], @[ kCommandColumn, @"Command", @180 ] ])
+	{
+		NSTableColumn* tableColumn = [[NSTableColumn alloc] initWithIdentifier:column[0]];
+		tableColumn.title = column[1];
+		tableColumn.width = [column[2] doubleValue];
+		[_customTable addTableColumn:tableColumn];
+	}
+
+	NSScrollView* scrollView = [NSScrollView new];
+	scrollView.documentView        = _customTable;
+	scrollView.hasVerticalScroller = YES;
+	scrollView.autohidesScrollers  = YES;
+	scrollView.borderType          = NSBezelBorder;
+	[NSLayoutConstraint activateConstraints:@[
+		[scrollView.widthAnchor constraintEqualToConstant:380],
+		[scrollView.heightAnchor constraintEqualToConstant:120],
+	]];
+
+	_customButtons = [NSSegmentedControl segmentedControlWithImages:@[ [NSImage imageNamed:NSImageNameAddTemplate], [NSImage imageNamed:NSImageNameRemoveTemplate] ] trackingMode:NSSegmentSwitchTrackingMomentary target:self action:@selector(addOrRemoveCustomAgent:)];
+	[_customButtons setToolTip:@"Add an agent" forSegment:0];
+	[_customButtons setToolTip:@"Remove the selected agent" forSegment:1];
+	[self updateCustomButtons];
+
+	NSStackView* stack = [NSStackView stackViewWithViews:@[ scrollView, _customButtons ]];
+	stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+	stack.alignment   = NSLayoutAttributeLeading;
+	stack.spacing     = 4;
+	return stack;
+}
+
+- (void)saveCustomAgents
+{
+	AgentSetCustomAgents([_customAgents copy]);
+}
+
+- (void)updateCustomButtons
+{
+	[_customButtons setEnabled:_customTable.selectedRow != -1 forSegment:1];
+}
+
+- (void)addOrRemoveCustomAgent:(NSSegmentedControl*)sender
+{
+	if(sender.selectedSegment == 0)
+	{
+		[_customAgents addObject:[AgentNewCustomAgent() mutableCopy]];
+		[_customTable reloadData];
+		NSInteger row = _customAgents.count - 1;
+		[_customTable selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
+		[_customTable editColumn:[_customTable columnWithIdentifier:kNameColumn] row:row withEvent:nil select:YES];
+	}
+	else if(NSInteger row = _customTable.selectedRow; row != -1)
+	{
+		[_customAgents removeObjectAtIndex:row];
+		[_customTable reloadData];
+	}
+	[self saveCustomAgents];
+	[self updateCustomButtons];
+}
+
+- (NSInteger)numberOfRowsInTableView:(NSTableView*)tableView
+{
+	return _customAgents.count;
+}
+
+- (NSView*)tableView:(NSTableView*)tableView viewForTableColumn:(NSTableColumn*)tableColumn row:(NSInteger)row
+{
+	NSMutableDictionary* agent = _customAgents[row];
+	if([tableColumn.identifier isEqualToString:kKindColumn])
+	{
+		NSPopUpButton* popUp = [NSPopUpButton new];
+		popUp.bordered    = NO;
+		popUp.controlSize = NSControlSizeSmall;
+		popUp.font        = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+		[popUp addItemsWithTitles:@[ @"Chat", @"Terminal" ]];
+		popUp.itemArray[0].representedObject = AgentCustomAgentKindACP;
+		popUp.itemArray[1].representedObject = AgentCustomAgentKindTerminal;
+		popUp.itemArray[0].toolTip = @"The agent speaks ACP over stdio and is shown in TextMate's chat";
+		popUp.itemArray[1].toolTip = @"The agent has its own interface, shown in the embedded terminal";
+		[popUp selectItemAtIndex:[agent[@"kind"] isEqual:AgentCustomAgentKindTerminal] ? 1 : 0];
+		popUp.tag    = row;
+		popUp.target = self;
+		popUp.action = @selector(takeKindFrom:);
+		return popUp;
+	}
+
+	NSTextField* field = [NSTextField textFieldWithString:agent[tableColumn.identifier] ?: @""];
+	field.bordered        = NO;
+	field.drawsBackground = NO;
+	field.editable        = YES;
+	field.delegate        = self;
+	field.identifier      = tableColumn.identifier;
+	field.tag             = row;
+	field.lineBreakMode   = NSLineBreakByTruncatingTail;
+	field.placeholderString = [tableColumn.identifier isEqualToString:kNameColumn] ? @"Name" : @"npx -y some-agent-acp";
+	if([tableColumn.identifier isEqualToString:kCommandColumn])
+		field.font = [NSFont monospacedSystemFontOfSize:NSFont.smallSystemFontSize weight:NSFontWeightRegular];
+	return field;
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification*)aNotification
+{
+	[self updateCustomButtons];
+}
+
+- (void)controlTextDidEndEditing:(NSNotification*)aNotification
+{
+	NSTextField* field = aNotification.object;
+	if(![field isKindOfClass:[NSTextField class]] || field.tag < 0 || field.tag >= (NSInteger)_customAgents.count || !field.identifier)
+		return;
+	_customAgents[field.tag][field.identifier] = [field.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+	[self saveCustomAgents];
+}
+
+- (void)takeKindFrom:(NSPopUpButton*)sender
+{
+	if(sender.tag < 0 || sender.tag >= (NSInteger)_customAgents.count)
+		return;
+	_customAgents[sender.tag][@"kind"] = sender.selectedItem.representedObject;
+	[self saveCustomAgents];
+}
+
 - (NSView*)scrollingViewWithContent:(NSView*)content
 {
 	NSSize fitting = content.fittingSize;

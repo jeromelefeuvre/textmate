@@ -9,6 +9,7 @@
 #import <Preferences/Keys.h>
 #import <Preferences/AgentKeychain.h>
 #import <Preferences/AgentInstallations.h>
+#import <Preferences/AgentCustomAgents.h>
 
 static NSString* const kUserDefaultsAgentPaneAgentKey = @"agentPaneAgent";
 
@@ -27,6 +28,7 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 @property (nonatomic) NSString* identifier;
 @property (nonatomic) NSString* title;
 @property (nonatomic) NSString* command;
+@property (nonatomic, getter = isCustom) BOOL custom; // added in Settings
 - (NSImage*)iconOfSize:(CGFloat)size;
 @end
 
@@ -136,15 +138,23 @@ typedef NS_ENUM(NSInteger, AgentPaneAgentKind) {
 	return agent;
 }
 
-// The ACP command comes from Settings, so its entry is rebuilt each time.
-+ (instancetype)acpAgent
+// Agents added in Settings → Agents. Rebuilt each time: Settings can
+// change them while the pane is open.
++ (NSArray<AgentPaneAgent*>*)customAgents
 {
-	static AgentPaneAgent* agent = [self agentWithIdentifier:@"acp" title:@"ACP agent" command:nil];
-	agent.kind    = AgentPaneAgentKindACP;
-	agent.command = [[NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsAgentCommandKey] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-	agent.title   = agent.command.length ? [NSString stringWithFormat:@"ACP: %@", [agent.command componentsSeparatedByString:@" "].firstObject.lastPathComponent] : @"ACP agent";
-	return agent;
+	NSMutableArray* agents = [NSMutableArray array];
+	for(NSDictionary* entry in AgentCustomAgents())
+	{
+		NSString* command = entry[@"command"];
+		NSString* title = [entry[@"name"] length] ? entry[@"name"] : AgentCustomAgentDefaultName(command);
+		AgentPaneAgent* agent = [self agentWithIdentifier:entry[@"identifier"] title:title command:[command length] ? command : nil];
+		agent.kind = [entry[@"kind"] isEqual:AgentCustomAgentKindTerminal] ? AgentPaneAgentKindTerminal : AgentPaneAgentKindACP;
+		agent.custom = YES;
+		[agents addObject:agent];
+	}
+	return agents;
 }
+
 @end
 
 static NSString* ShellQuote (NSString* string)
@@ -539,7 +549,7 @@ static NSSet<NSString*>* InstalledCommands ()
 
 - (NSArray<AgentPaneAgent*>*)allAgents
 {
-	return [AgentPaneAgent.terminalAgents arrayByAddingObjectsFromArray:@[ AgentPaneAgent.claudeACPAgent, AgentPaneAgent.antigravityAgent, AgentPaneAgent.codexAgent, AgentPaneAgent.anthropicAgent, AgentPaneAgent.acpAgent ]];
+	return [[AgentPaneAgent.terminalAgents arrayByAddingObjectsFromArray:@[ AgentPaneAgent.claudeACPAgent, AgentPaneAgent.antigravityAgent, AgentPaneAgent.codexAgent, AgentPaneAgent.anthropicAgent ]] arrayByAddingObjectsFromArray:AgentPaneAgent.customAgents];
 }
 
 - (AgentPaneAgent*)agentWithIdentifier:(NSString*)identifier
@@ -556,7 +566,7 @@ static NSSet<NSString*>* InstalledCommands ()
 {
 	switch(agent.kind)
 	{
-		case AgentPaneAgentKindTerminal:  return [_installed containsObject:agent.command];
+		case AgentPaneAgentKindTerminal:  return agent.isCustom ? agent.command.length != 0 : [_installed containsObject:agent.command];
 		case AgentPaneAgentKindAnthropic: return YES; // asks for a key when there is none
 		case AgentPaneAgentKindACP:
 			if([agent.identifier isEqualToString:@"antigravity"])
@@ -716,8 +726,18 @@ static NSSet<NSString*>* InstalledCommands ()
 	if(tab)
 		[NSUserDefaults.standardUserDefaults setObject:tab.agent.identifier forKey:kUserDefaultsAgentPaneAgentKey];
 
+	if(tab.agent.isCustom) // Settings may have changed it
+	{
+		if(AgentPaneAgent* current = [self agentWithIdentifier:tab.agent.identifier])
+		{
+			BOOL kindChanged = (tab.terminal && current.kind != AgentPaneAgentKindTerminal) || (tab.chat && current.kind != AgentPaneAgentKindACP);
+			tab.agent = current;
+			if(kindChanged)
+				[tab stop];
+		}
+	}
 	if(tab && tab.command && ![tab.command isEqualToString:tab.agent.command ?: @""])
-		[tab stop]; // the ACP command changed in Settings
+		[tab stop]; // the command changed in Settings
 	if(tab && !tab.hasSession)
 		[self startSessionForTab:tab];
 
@@ -1197,12 +1217,19 @@ static NSMenuItem* SessionItem (NSString* title, NSDate* date, SEL action, id ta
 	anthropicItem.representedObject = anthropic;
 	anthropicItem.toolTip = @"Chat with Claude through the Anthropic API, billed to your API key";
 
-	AgentPaneAgent* acp = AgentPaneAgent.acpAgent;
-	NSMenuItem* acpItem = [menu addItemWithTitle:acp.command.length ? acp.title : @"ACP agent (set its command in Settings)" action:action keyEquivalent:@""];
-	acpItem.target = self;
-	acpItem.representedObject = acp;
-	acpItem.enabled = [self isAvailable:acp];
-	acpItem.toolTip = acp.command;
+	NSArray<AgentPaneAgent*>* custom = AgentPaneAgent.customAgents;
+	[menu addItem:[NSMenuItem sectionHeaderWithTitle:@"Custom"]];
+	for(AgentPaneAgent* agent in custom)
+	{
+		NSMenuItem* item = [menu addItemWithTitle:agent.command.length ? agent.title : [agent.title stringByAppendingString:@" (no command)"] action:action keyEquivalent:@""];
+		item.target = self;
+		item.representedObject = agent;
+		item.enabled = [self isAvailable:agent];
+		item.toolTip = agent.command;
+	}
+	NSMenuItem* addItem = [menu addItemWithTitle:@"Add Agent\u2026" action:@selector(openSettings:) keyEquivalent:@""];
+	addItem.target  = self;
+	addItem.toolTip = @"Add an agent of your own in Settings → Agents";
 
 	// Menu item images are not drawn by this macOS; the icon goes in the
 	// title as an attachment instead.
@@ -1324,7 +1351,7 @@ static NSMenuItem* SessionItem (NSString* title, NSDate* date, SEL action, id ta
 		[self sendPendingSelection];
 		return;
 	}
-	if(AgentPaneTab* tab = _selectedTab; tab && (!tab.hasSession || [tab.agent.identifier isEqualToString:@"acp"]))
+	if(AgentPaneTab* tab = _selectedTab; tab && (!tab.hasSession || tab.agent.isCustom))
 	{
 		_selectedTab = nil;
 		[self selectTab:tab];

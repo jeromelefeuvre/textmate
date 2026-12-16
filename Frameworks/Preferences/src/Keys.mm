@@ -112,6 +112,7 @@ NSString* const kRMateServerListenRemote                = @"remote";
 NSString* const kUserDefaultsClaudeIDEServerEnabledKey  = @"claudeIDEServerEnabled";
 NSString* const kUserDefaultsGeminiIDEServerEnabledKey  = @"geminiIDEServerEnabled";
 NSString* const kUserDefaultsAgentCommandKey            = @"agentCommand";
+NSString* const kUserDefaultsCustomAgentsKey            = @"customAgents";
 NSString* const kUserDefaultsAnthropicModelKey          = @"anthropicModel";
 
 
