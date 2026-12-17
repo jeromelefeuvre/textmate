@@ -5,6 +5,7 @@
 #import "AgentPaneController.h"
 #import <DocumentWindow/DocumentWindowController.h>
 #import <Preferences/Keys.h>
+#import <Preferences/AgentShell.h>
 
 static void* kKVOContext = &kKVOContext;
 
@@ -56,6 +57,7 @@ static void* kKVOContext = &kKVOContext;
 
 	if(NSString* lockDirectory = [AgentBridge claudeLockDirectory])
 		[ClaudeIDEServer removeStaleLockFilesInDirectory:lockDirectory];
+	AgentWarmShellEnvironment(); // read the PATH before a chat agent needs it
 	[GeminiIDEServer removeStaleDiscoveryFiles];
 
 	NSNotificationCenter* nc = NSNotificationCenter.defaultCenter;

@@ -234,6 +234,8 @@ static NSString* const kKindColumn    = @"kind";
 
 - (void)addOrRemoveCustomAgent:(NSSegmentedControl*)sender
 {
+	// A cell being edited saves into its row before the rows move.
+	[_customTable.window makeFirstResponder:_customTable];
 	if(sender.selectedSegment == 0)
 	{
 		[_customAgents addObject:[AgentNewCustomAgent() mutableCopy]];
@@ -271,7 +273,6 @@ static NSString* const kKindColumn    = @"kind";
 		popUp.itemArray[0].toolTip = @"The agent speaks ACP over stdio and is shown in TextMate's chat";
 		popUp.itemArray[1].toolTip = @"The agent has its own interface, shown in the embedded terminal";
 		[popUp selectItemAtIndex:[agent[@"kind"] isEqual:AgentCustomAgentKindTerminal] ? 1 : 0];
-		popUp.tag    = row;
 		popUp.target = self;
 		popUp.action = @selector(takeKindFrom:);
 		return popUp;
@@ -283,7 +284,6 @@ static NSString* const kKindColumn    = @"kind";
 	field.editable        = YES;
 	field.delegate        = self;
 	field.identifier      = tableColumn.identifier;
-	field.tag             = row;
 	field.lineBreakMode   = NSLineBreakByTruncatingTail;
 	field.placeholderString = [tableColumn.identifier isEqualToString:kNameColumn] ? @"Name" : @"npx -y some-agent-acp";
 	if([tableColumn.identifier isEqualToString:kCommandColumn])
@@ -296,20 +296,34 @@ static NSString* const kKindColumn    = @"kind";
 	[self updateCustomButtons];
 }
 
+// The row is asked of the table, not kept in the field: rows move when one
+// is removed.
+- (void)takeValueFromField:(NSTextField*)field
+{
+	NSInteger row = [field isKindOfClass:[NSTextField class]] ? [_customTable rowForView:field] : -1;
+	if(row < 0 || row >= (NSInteger)_customAgents.count || !field.identifier)
+		return;
+	_customAgents[row][field.identifier] = [field.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+	[self saveCustomAgents];
+}
+
+// Saved as it is typed: closing Settings in the middle of an edit keeps it.
+- (void)controlTextDidChange:(NSNotification*)aNotification
+{
+	[self takeValueFromField:aNotification.object];
+}
+
 - (void)controlTextDidEndEditing:(NSNotification*)aNotification
 {
-	NSTextField* field = aNotification.object;
-	if(![field isKindOfClass:[NSTextField class]] || field.tag < 0 || field.tag >= (NSInteger)_customAgents.count || !field.identifier)
-		return;
-	_customAgents[field.tag][field.identifier] = [field.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-	[self saveCustomAgents];
+	[self takeValueFromField:aNotification.object];
 }
 
 - (void)takeKindFrom:(NSPopUpButton*)sender
 {
-	if(sender.tag < 0 || sender.tag >= (NSInteger)_customAgents.count)
+	NSInteger row = [_customTable rowForView:sender];
+	if(row < 0 || row >= (NSInteger)_customAgents.count)
 		return;
-	_customAgents[sender.tag][@"kind"] = sender.selectedItem.representedObject;
+	_customAgents[row][@"kind"] = sender.selectedItem.representedObject;
 	[self saveCustomAgents];
 }
 

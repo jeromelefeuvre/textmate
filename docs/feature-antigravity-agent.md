@@ -1,11 +1,11 @@
 # Feature : Antigravity (`agy`) dans le panneau d'agents
 
-Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Let users add their own agents ».
+Branche : `spike/claude-ide-integration`, comparée à `origin/main` (`f194562c`). État documenté au commit « Record the second code review in the notes ».
 Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ## Ce qui existe déjà sur la branche
 
-37 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
+51 commits au-dessus de `origin/main`. Tout le code agent vit dans `Frameworks/AgentBridge`, sauf les préférences et l'intégration à `DocumentWindow`.
 
 ### Historique
 
@@ -47,7 +47,9 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 | `7322246f` | Onglets nommés d'après leur session, renommage par double-clic |
 | `d4227c31` | Défilement horizontal des onglets, flèches à droite |
 | `b253aed2` | Onglets restaurés avec leur nom et leur session à la réouverture |
-| (ce commit) | Agents personnalisés dans Préférences → Agents (chat ACP ou terminal) |
+| `9f1e0efe` | Agents personnalisés dans Préférences → Agents (chat ACP ou terminal) |
+| `27e4124d` … `1652c6d3` | Seconde revue de code : 13 correctifs, un commit chacun (voir « Revue de code ») |
+| (ce commit) | Seconde revue consignée dans ce document |
 
 ### Architecture
 
@@ -100,7 +102,7 @@ Lire d'abord `CLAUDE.md` (contraintes du fork, build CMake/Ninja, tests).
 
 ### Tests automatisés
 
-`AgentBridge_test` : 53 tests, tous passés (`build/Frameworks/AgentBridge/AgentBridge_tests --no-parallel -v`). Fichiers : `t_agent_diff.cc`, `t_anthropic_support.mm`, `t_agent_pty.mm` (dont un test qui vérifie qu'un descripteur ouvert après la fin d'un agent n'est pas touché), `t_gemini_http.mm` (dont `GeminiTruncateUTF8`), `t_agent_write_file.mm` (lien symbolique suivi, permissions conservées, dossiers créés, et `test_mention_text` pour la référence `@chemin#L5-10`) `t_acp_permission.mm` (extraction et reconstruction des diffs ACP) et `t_agent_markdown.mm` (une ligne par ligne source, styles en ligne, liens, titres et listes, blocs de code, bloc non fermé, largeur d'un bloc de code mesurée par la mise en page) et `t_agent_session_history.mm` (nom du dossier de projet de Claude Code, titres, ordre, limite, sessions vides ignorées, titre d'onglet tiré d'une question, existence d'une session Claude Code). `Preferences_test` couvre aussi la migration de l'ancien réglage ACP vers les agents personnalisés et leur nom par défaut. Les sources de test doivent rester ASCII (`\u2022` plutôt que « • ») : `bin/gen_test` refuse les autres octets selon la locale.
+`AgentBridge_test` : 54 tests, tous passés (`build/Frameworks/AgentBridge/AgentBridge_tests --no-parallel -v`). Fichiers : `t_agent_diff.cc`, `t_anthropic_support.mm`, `t_agent_pty.mm` (dont un test qui vérifie qu'un descripteur ouvert après la fin d'un agent n'est pas touché), `t_gemini_http.mm` (dont `GeminiTruncateUTF8`), `t_agent_write_file.mm` (lien symbolique suivi, permissions conservées, dossiers créés, et `test_mention_text` pour la référence `@chemin#L5-10`) `t_acp_permission.mm` (extraction et reconstruction des diffs ACP) et `t_agent_markdown.mm` (une ligne par ligne source, styles en ligne, liens, titres et listes, blocs de code, bloc non fermé, largeur d'un bloc de code mesurée par la mise en page) et `t_agent_session_history.mm` (nom du dossier de projet de Claude Code, titres, ordre, limite, sessions vides ignorées, titre d'onglet tiré d'une question, existence d'une session Claude Code). `Preferences_test` couvre aussi la migration de l'ancien réglage ACP vers les agents personnalisés et leur nom par défaut. Les sources de test doivent rester ASCII (`\u2022` plutôt que « • ») : `bin/gen_test` refuse les autres octets selon la locale.
 
 ### Revue de code
 
@@ -118,6 +120,26 @@ Une revue `/code-review` (niveau high) de toute la branche a relevé 10 points, 
 | `ClaudeIDEServer openDiff` sans contrôle hors projet | avertissement comme pour Gemini (`1d04148e`) |
 | Largeur du panneau enregistrée au redimensionnement de la fenêtre | enregistrée seulement au glissement du séparateur (`1d04148e`) |
 | Troncature de la sélection Gemini au-delà de 16 Ko | `GeminiTruncateUTF8`, coupe exacte sur une frontière de caractère (`1d04148e`) |
+
+Une seconde revue `/code-review` de la branche, après les agents personnalisés, a relevé 13 points, tous corrigés, un commit chacun :
+
+| # | Point | Correctif | Commit |
+|---|---|---|---|
+| 1 | Vider la commande d'un agent personnalisé faisait planter TextMate (commande nil dans `AcpConnection` et `argv`) | `startSessionForTab:` n'ouvre rien sans commande et l'affiche | `27e4124d` |
+| 2 | Retirer une ligne en pleine édition enregistrait le texte dans la mauvaise ligne | Fin d'édition avant de déplacer les lignes ; ligne demandée au tableau (`rowForView:`), plus de `tag` | `2d5dae73` |
+| 3 | Fermer les Préférences en pleine saisie perdait le texte | Enregistrement à chaque frappe (`controlTextDidChange:`) | `326d8937` |
+| 4 | Un onglet non restaurable décalait l'onglet sélectionné | Onglet sélectionné repéré pendant la restauration, sinon le plus proche avant | `4fb40d93` |
+| 5 | L'onglet d'un agent supprimé continuait, puis disparaissait à la réouverture | L'onglet s'arrête, indique la suppression, bouton « Close Tab » | `973dd668` |
+| 6 | Une modification dans les Préférences n'atteignait pas l'onglet affiché | Suivi de `NSUserDefaultsDidChangeNotification`, appliqué après 1 s de pause | `a98c984d` |
+| 7 | Un `openDiff` mal typé de Claude Code faisait planter TextMate | Types de `method`, `params`, `arguments` et des champs vérifiés ; erreur MCP sinon | `86636d2b` |
+| 8 | Agents chat et détection d'installation sans le PATH de `.zshrc` (nvm, volta) | `AgentShell` : PATH d'un shell de connexion interactif lu une fois au démarrage, donné aux deux (sans `-i`, qui pourrait écrire dans le flux ACP) | `11d03bd0` |
+| 9 | Une session choisie par « Show All Sessions… » n'était pas gardée | Session retrouvée comme la plus récemment écrite depuis le lancement | `58fd931d` |
+| 10 | Le délai d'installation ne s'appliquait pas quand curl ou npm tenaient le tube | Shell dans son propre groupe de processus (`sh` avec `set -m`), tout le groupe tué ; vérifié par un programme de test | `9766c310` |
+| 11 | Sécurité : les liens des réponses ouvraient tout schéma (`file://`, schémas d'application) | `textView:clickedOnLink:` n'ouvre que http, https et mailto | `a5205f71` |
+| 12 | Sécurité : jeton du fichier de verrou Claude lisible un instant par d'autres utilisateurs | Fichier temporaire ouvert en 0600 puis renommé, comme pour Gemini | `3cf1c886` |
+| 13 | Sécurité : identifiant de session Claude inséré sans guillemets dans la commande shell | Identifiants limités à lettres, chiffres et tirets (`AgentIsClaudeSessionIdentifier`), et cités | `1652c6d3` |
+
+Ces correctifs compilent et les tests passent ; ils n'ont pas encore été vérifiés à la main dans l'application.
 
 ## Pourquoi
 

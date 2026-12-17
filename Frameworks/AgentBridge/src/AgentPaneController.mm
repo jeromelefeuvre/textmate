@@ -208,7 +208,9 @@ static NSSet<NSString*>* InstalledCommands ()
 @property (nonatomic, copy) NSString* resumeArguments;  // added to the terminal agent's command when it next starts
 @property (nonatomic, copy) NSString* automaticTitle;   // from the session: first question, or the agent's title
 @property (nonatomic, copy) NSString* customTitle;      // given by the user; wins over the rest
+@property (nonatomic) BOOL agentRemoved;              // a custom agent deleted in Settings
 @property (nonatomic, copy) NSString* sessionId;        // Claude Code's session, or the session a restored chat tab resumes
+@property (nonatomic) NSDate* pickingSessionSince;      // Claude Code was started on its own session list
 @end
 
 @implementation AgentPaneTab
@@ -417,6 +419,7 @@ static NSSet<NSString*>* InstalledCommands ()
 	NSSet<NSString*>* _installed;
 	BOOL _wantsFocus;
 	AgentSelection* _pendingSelection; // sent once the tabs exist
+	NSArray* _customAgentDefinitions;  // as last applied to the tabs
 	NSButton* _historyButton;
 }
 @end
@@ -527,6 +530,8 @@ static NSSet<NSString*>* InstalledCommands ()
 	self.view = stack;
 
 	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(installationsDidChange:) name:AgentInstallationsDidChangeNotification object:nil];
+	_customAgentDefinitions = AgentCustomAgents();
+	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(userDefaultsDidChange:) name:NSUserDefaultsDidChangeNotification object:nil];
 	[AgentInstallations checkWithCompletion:^{
 		_installed = InstalledCommands();
 		if(!_tabs.count)
@@ -611,10 +616,26 @@ static NSSet<NSString*>* InstalledCommands ()
 		NSMutableDictionary* state = [NSMutableDictionary dictionary];
 		state[@"title"]          = tab.customTitle;
 		state[@"automaticTitle"] = tab.automaticTitle;
-		state[@"session"]        = tab.chat.currentSessionId ?: tab.sessionId; // a restored tab not shown yet still has the one to resume
+		state[@"session"]        = tab.chat.currentSessionId ?: [self claudeSessionOfTab:tab]; // a restored tab not shown yet still has the one to resume
 		[states addObject:state];
 	}
 	return states;
+}
+
+// After Claude Code's own session list, the session picked is the one of
+// the project's sessions written to since then, the most recent.
+- (NSString*)claudeSessionOfTab:(AgentPaneTab*)tab
+{
+	if(tab.pickingSessionSince && tab.terminal)
+	{
+		NSString* directory = _context.workspaceFolders.firstObject ?: NSHomeDirectory();
+		AgentPreviousSession* latest = AgentClaudeCodeSessions(directory, AgentClaudeDirectory(), 1).firstObject;
+		if(!latest)
+			latest = AgentClaudeCodeSessions(directory.stringByResolvingSymlinksInPath, AgentClaudeDirectory(), 1).firstObject;
+		if(latest && [latest.date compare:tab.pickingSessionSince] == NSOrderedDescending)
+			tab.sessionId = latest.identifier;
+	}
+	return tab.sessionId;
 }
 
 - (NSInteger)selectedTabIndex
@@ -625,15 +646,20 @@ static NSSet<NSString*>* InstalledCommands ()
 // Restored tabs only start their agent when first shown.
 - (void)restoreTabs
 {
+	// Tabs whose agent is gone are skipped, so the saved index of the
+	// selected tab is matched while restoring, not counted afterwards.
+	__block AgentPaneTab* selected = nil;
 	[self.restoredTabAgentIdentifiers enumerateObjectsUsingBlock:^(NSString* identifier, NSUInteger index, BOOL* stop){
 		AgentPaneAgent* agent = [self agentWithIdentifier:identifier];
 		if(!agent || ![self isAvailable:agent])
 			return;
 		AgentPaneTab* tab = [self addTabForAgent:agent select:NO];
+		if((NSInteger)index <= self.restoredSelectedTabIndex)
+			selected = tab; // the saved one, or the nearest before it
 		NSDictionary* state = index < self.restoredTabStates.count && [self.restoredTabStates[index] isKindOfClass:[NSDictionary class]] ? self.restoredTabStates[index] : nil;
 		tab.customTitle    = [state[@"title"] isKindOfClass:[NSString class]] ? state[@"title"] : nil;
 		tab.automaticTitle = [state[@"automaticTitle"] isKindOfClass:[NSString class]] ? state[@"automaticTitle"] : nil;
-		tab.sessionId      = [state[@"session"] isKindOfClass:[NSString class]] ? state[@"session"] : nil;
+		tab.sessionId      = [state[@"session"] isKindOfClass:[NSString class]] && ([agent.identifier isEqualToString:@"claude"] ? AgentIsClaudeSessionIdentifier(state[@"session"]) : YES) ? state[@"session"] : nil;
 	}];
 	[self updateTabTitles];
 	if(!_tabs.count)
@@ -642,9 +668,8 @@ static NSSet<NSString*>* InstalledCommands ()
 			[self addTabForAgent:agent select:NO];
 	}
 
-	NSInteger index = MIN(MAX(self.restoredSelectedTabIndex, 0), (NSInteger)_tabs.count - 1);
 	if(_tabs.count)
-		[self selectTab:_tabs[index]];
+		[self selectTab:selected ?: _tabs.firstObject];
 	else
 		[self showView:[self placeholderView]];
 }
@@ -735,6 +760,11 @@ static NSSet<NSString*>* InstalledCommands ()
 			if(kindChanged)
 				[tab stop];
 		}
+		else if(!tab.agentRemoved)
+		{
+			tab.agentRemoved = YES;
+			[tab stop];
+		}
 	}
 	if(tab && tab.command && ![tab.command isEqualToString:tab.agent.command ?: @""])
 		[tab stop]; // the command changed in Settings
@@ -757,7 +787,18 @@ static NSSet<NSString*>* InstalledCommands ()
 	[tab.view removeFromSuperview];
 	tab.command = agent.command ?: @"";
 
-	if(agent.kind == AgentPaneAgentKindTerminal)
+	if(tab.agentRemoved)
+	{
+		tab.command = nil;
+		tab.view    = [self messageViewWithText:[NSString stringWithFormat:@"%@ was removed in Settings → Agents.", agent.title] buttonTitle:@"Close Tab" action:@selector(closeSelectedTab:)];
+	}
+	else if(agent.kind != AgentPaneAgentKindAnthropic && !agent.command.length)
+	{
+		// A custom agent whose command was emptied in Settings: nothing to run.
+		tab.command = nil;
+		tab.view    = [self messageViewWithText:[NSString stringWithFormat:@"%@ has no command. Set one in Settings → Agents.", agent.title] buttonTitle:@"Open Settings" action:@selector(openSettings:)];
+	}
+	else if(agent.kind == AgentPaneAgentKindTerminal)
 	{
 		NSString* directory = _context.workspaceFolders.firstObject ?: NSHomeDirectory();
 		NSString* identifier = agent.identifier;
@@ -769,13 +810,23 @@ static NSSet<NSString*>* InstalledCommands ()
 			// TextMate picks the session id of a new session, so the tab can
 			// resume it when the project is opened again.
 			if(arguments)
-				tab.sessionId = [arguments hasPrefix:@"--resume "] ? [arguments substringFromIndex:9] : nil;
-			else if(AgentClaudeCodeSessionExists(directory, AgentClaudeDirectory(), tab.sessionId))
-				arguments = [@"--resume " stringByAppendingString:tab.sessionId];
+			{
+				NSString* picked = [arguments hasPrefix:@"--resume '"] ? [[arguments substringFromIndex:10] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"'"]] : nil;
+				tab.sessionId = AgentIsClaudeSessionIdentifier(picked) ? picked : nil;
+				// A bare --resume lets the user pick in Claude Code: the session
+				// is found later as the one that changes (see claudeSessionOfTab:).
+				tab.pickingSessionSince = tab.sessionId ? nil : NSDate.date;
+			}
+			else if(AgentClaudeCodeSessionExists(directory, AgentClaudeDirectory(), [self claudeSessionOfTab:tab]))
+			{
+				tab.pickingSessionSince = nil;
+				arguments = [@"--resume " stringByAppendingString:ShellQuote(tab.sessionId)];
+			}
 			else
 			{
+				tab.pickingSessionSince = nil;
 				tab.sessionId = NSUUID.UUID.UUIDString.lowercaseString;
-				arguments = [@"--session-id " stringByAppendingString:tab.sessionId];
+				arguments = [@"--session-id " stringByAppendingString:ShellQuote(tab.sessionId)];
 			}
 		}
 		NSString* command = arguments.length ? [NSString stringWithFormat:@"%@ %@", agent.command, arguments] : agent.command;
@@ -981,6 +1032,44 @@ static NSSet<NSString*>* InstalledCommands ()
 		[self updateTabScrollButtons];
 }
 
+// =================
+// = Custom agents =
+// =================
+
+// Settings saves as the user types: changes are applied once typing pauses,
+// so an agent is not restarted on each keystroke.
+- (void)userDefaultsDidChange:(NSNotification*)aNotification
+{
+	if([AgentCustomAgents() isEqualToArray:_customAgentDefinitions])
+		return;
+	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(applyCustomAgentChanges) object:nil];
+	[self performSelector:@selector(applyCustomAgentChanges) withObject:nil afterDelay:1];
+}
+
+- (void)applyCustomAgentChanges
+{
+	_customAgentDefinitions = AgentCustomAgents();
+	for(AgentPaneTab* tab in _tabs)
+	{
+		if(!tab.agent.isCustom || tab == _selectedTab)
+			continue;
+		if(AgentPaneAgent* current = [self agentWithIdentifier:tab.agent.identifier])
+			tab.agent = current; // the session follows when the tab is shown
+		else if(!tab.agentRemoved)
+		{
+			tab.agentRemoved = YES;
+			[tab stop];
+		}
+	}
+	if(_selectedTab.agent.isCustom)
+	{
+		AgentPaneTab* tab = _selectedTab;
+		_selectedTab = nil;
+		[self selectTab:tab]; // applies a new command, kind or removal
+	}
+	[self updateTabTitles];
+}
+
 // ==========
 // = Titles =
 // ==========
@@ -1062,7 +1151,7 @@ static NSMenuItem* SessionItem (NSString* title, NSDate* date, SEL action, id ta
 		if(!sessions.count) // Claude names the folder after the resolved path
 			sessions = AgentClaudeCodeSessions(directory.stringByResolvingSymlinksInPath, AgentClaudeDirectory(), 15);
 		for(AgentPreviousSession* session in sessions)
-			[menu addItem:SessionItem(session.title, session.date, @selector(resumeTerminalSession:), self, @[ tab, [@"--resume " stringByAppendingString:session.identifier] ])];
+			[menu addItem:SessionItem(session.title, session.date, @selector(resumeTerminalSession:), self, @[ tab, [@"--resume " stringByAppendingString:ShellQuote(session.identifier)] ])];
 		[menu addItem:NSMenuItem.separatorItem];
 		[menu addItem:SessionItem(@"Show All Sessions…", nil, @selector(resumeTerminalSession:), self, @[ tab, @"--resume" ])];
 	}
@@ -1138,6 +1227,12 @@ static NSMenuItem* SessionItem (NSString* title, NSDate* date, SEL action, id ta
 {
 	AgentPaneTab* tab = sender.representedObject;
 	[(AgentPaneTabItemView*)tab.tabView beginRenaming];
+}
+
+- (void)closeSelectedTab:(id)sender
+{
+	if(_selectedTab)
+		[self closeTab:_selectedTab];
 }
 
 - (void)closeTabFromMenuItem:(NSMenuItem*)sender
@@ -1413,6 +1508,8 @@ static NSMenuItem* SessionItem (NSString* title, NSDate* date, SEL action, id ta
 
 - (void)shutdown
 {
+	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(applyCustomAgentChanges) object:nil];
+	[NSNotificationCenter.defaultCenter removeObserver:self name:NSUserDefaultsDidChangeNotification object:nil];
 	for(AgentPaneTab* tab in _tabs)
 		[tab stop];
 	[_tabs removeAllObjects];

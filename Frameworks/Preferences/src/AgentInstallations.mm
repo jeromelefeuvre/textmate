@@ -1,4 +1,5 @@
 #import "AgentInstallations.h"
+#import "AgentShell.h"
 
 NSString* const AgentInstallationsDidChangeNotification = @"AgentInstallationsDidChangeNotification";
 
@@ -29,21 +30,24 @@ static NSTimeInterval const kInstallTimeout = 600;
 }
 @end
 
-// Runs script with the user's login shell, so PATH matches their terminal.
+// Runs script with the user's login shell and the PATH of an interactive
+// one, so commands are found as in their terminal.
 static void RunInLoginShell (NSString* script, NSTimeInterval timeout, void(^completion)(int status, NSString* output))
 {
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-		NSString* shell = NSProcessInfo.processInfo.environment[@"SHELL"] ?: @"/bin/zsh";
+		NSString* shell = AgentShellPath();
 		NSPipe* pipe = [NSPipe pipe];
 		NSTask* task = [NSTask new];
-		task.executableURL  = [NSURL fileURLWithPath:shell];
-		task.arguments      = @[ @"-l", @"-c", script ];
+		// The script runs in a process group of its own, so the timeout can
+		// stop what it started (curl, npm), which holds the pipe open.
+		task.executableURL  = [NSURL fileURLWithPath:@"/bin/sh"];
+		task.arguments      = @[ @"-c", @"set -m; \"$0\" -l -c \"$1\" & wait $!", shell, script ];
 		task.currentDirectoryURL = [NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES];
 		task.standardOutput = pipe;
 		task.standardError  = pipe;
 		task.standardInput  = NSFileHandle.fileHandleWithNullDevice;
 
-		NSMutableDictionary* environment = [NSProcessInfo.processInfo.environment mutableCopy];
+		NSMutableDictionary* environment = [AgentShellEnvironment() mutableCopy];
 		environment[@"CI"]          = @"1"; // installers stay non-interactive
 		environment[@"NO_COLOR"]    = @"1";
 		environment[@"NPM_CONFIG_FUND"]  = @"false";
@@ -56,15 +60,36 @@ static void RunInLoginShell (NSString* script, NSTimeInterval timeout, void(^com
 			dispatch_async(dispatch_get_main_queue(), ^{ completion(-1, error.localizedDescription); });
 			return;
 		}
+		__block BOOL timedOut = NO;
 		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-			if(task.isRunning)
-				[task terminate];
+			if(!task.isRunning)
+				return;
+			timedOut = YES;
+			// sh's job control put the login shell in a group led by itself:
+			// the group id is that shell's pid, found as sh's only child.
+			pid_t shellPid = 0;
+			NSTask* pgrep = [NSTask new];
+			NSPipe* pgrepOut = [NSPipe pipe];
+			pgrep.executableURL  = [NSURL fileURLWithPath:@"/usr/bin/pgrep"];
+			pgrep.arguments      = @[ @"-P", [NSString stringWithFormat:@"%d", task.processIdentifier] ];
+			pgrep.standardOutput = pgrepOut;
+			if([pgrep launchAndReturnError:nil])
+			{
+				NSData* pids = [pgrepOut.fileHandleForReading readDataToEndOfFile];
+				[pgrep waitUntilExit];
+				shellPid = [[[NSString alloc] initWithData:pids encoding:NSUTF8StringEncoding] intValue];
+			}
+			if(shellPid > 0)
+				kill(-shellPid, SIGKILL);
+			[task terminate];
 		});
 
 		NSData* data = [[pipe fileHandleForReading] readDataToEndOfFile];
 		[task waitUntilExit];
 		NSString* output = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"";
-		int status = task.terminationReason == NSTaskTerminationReasonExit ? task.terminationStatus : -1;
+		int status = timedOut ? -1 : task.terminationStatus;
+		if(timedOut)
+			output = [output stringByAppendingFormat:@"\nStopped after %.0f seconds.", timeout];
 		dispatch_async(dispatch_get_main_queue(), ^{ completion(status, output); });
 	});
 }

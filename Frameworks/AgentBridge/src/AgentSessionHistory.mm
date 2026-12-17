@@ -28,9 +28,15 @@ static NSString* SingleLine (NSString* text)
 	return line.length > 80 ? [[line substringToIndex:79] stringByAppendingString:@"…"] : line;
 }
 
+BOOL AgentIsClaudeSessionIdentifier (NSString* identifier)
+{
+	static NSRegularExpression* const regex = [NSRegularExpression regularExpressionWithPattern:@"^[A-Za-z0-9-]{1,64}$" options:0 error:nil];
+	return [identifier isKindOfClass:[NSString class]] && [regex firstMatchInString:identifier options:0 range:NSMakeRange(0, identifier.length)] != nil;
+}
+
 BOOL AgentClaudeCodeSessionExists (NSString* projectPath, NSString* claudeDirectory, NSString* identifier)
 {
-	if(!identifier.length || [identifier containsString:@"/"])
+	if(!AgentIsClaudeSessionIdentifier(identifier))
 		return NO;
 	for(NSString* path in @[ projectPath, projectPath.stringByResolvingSymlinksInPath ])
 	{
@@ -127,8 +133,11 @@ NSArray<AgentPreviousSession*>* AgentClaudeCodeSessions (NSString* projectPath, 
 		NSString* title = SessionTitle(url.path);
 		if(!title) // nothing the user wrote: an empty session
 			continue;
+		NSString* identifier = url.lastPathComponent.stringByDeletingPathExtension;
+		if(!AgentIsClaudeSessionIdentifier(identifier))
+			continue;
 		AgentPreviousSession* session = [AgentPreviousSession new];
-		session.identifier = url.lastPathComponent.stringByDeletingPathExtension;
+		session.identifier = identifier;
 		session.title      = title;
 		session.date       = candidate[@"date"];
 		[sessions addObject:session];

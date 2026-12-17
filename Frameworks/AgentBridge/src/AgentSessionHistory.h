@@ -16,6 +16,10 @@
 NSString* AgentClaudeDirectory ();
 NSString* AgentClaudeProjectFolderName (NSString* projectPath);
 
+// Claude Code's session ids are UUIDs; anything else (a file name or a
+// saved value with shell characters) is not one.
+BOOL AgentIsClaudeSessionIdentifier (NSString* identifier);
+
 // Whether Claude Code has a transcript for that session of the project.
 BOOL AgentClaudeCodeSessionExists (NSString* projectPath, NSString* claudeDirectory, NSString* identifier);
 

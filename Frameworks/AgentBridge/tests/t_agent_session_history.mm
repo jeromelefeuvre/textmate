@@ -71,3 +71,22 @@ void test_claude_session_exists ()
 	OAK_ASSERT(!AgentClaudeCodeSessionExists(project, claude, @"../abc"));
 	[NSFileManager.defaultManager removeItemAtPath:claude error:nil];
 }
+
+void test_claude_session_identifier ()
+{
+	OAK_ASSERT(AgentIsClaudeSessionIdentifier(@"ca69e591-ee84-42ef-b616-82349870a656"));
+	OAK_ASSERT(!AgentIsClaudeSessionIdentifier(@"x;open -a Calculator"));
+	OAK_ASSERT(!AgentIsClaudeSessionIdentifier(@"$(id)"));
+	OAK_ASSERT(!AgentIsClaudeSessionIdentifier(@""));
+	OAK_ASSERT(!AgentIsClaudeSessionIdentifier(nil));
+
+	NSString* claude  = MakeClaudeDirectory();
+	NSString* project = @"/Users/me/proj";
+	WriteSession(claude, project, @"x;touch pwned", @[ @"{\"type\":\"ai-title\",\"aiTitle\":\"bad\"}" ], 0);
+	WriteSession(claude, project, @"good-id", @[ @"{\"type\":\"ai-title\",\"aiTitle\":\"ok\"}" ], 10);
+	NSArray<AgentPreviousSession*>* sessions = AgentClaudeCodeSessions(project, claude, 10);
+	OAK_ASSERT_EQ(sessions.count, 1);
+	OAK_ASSERT([sessions[0].identifier isEqualToString:@"good-id"]);
+	OAK_ASSERT(!AgentClaudeCodeSessionExists(project, claude, @"x;touch pwned"));
+	[NSFileManager.defaultManager removeItemAtPath:claude error:nil];
+}

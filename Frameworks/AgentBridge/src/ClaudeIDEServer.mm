@@ -1,4 +1,5 @@
 #import "ClaudeIDEServer.h"
+#include <fcntl.h>
 #import "AgentEditorContext.h"
 #import "AgentDiffReview.h"
 #import <Network/Network.h>
@@ -145,9 +146,21 @@ static os_log_t Log ()
 	};
 	[NSFileManager.defaultManager createDirectoryAtPath:_lockDirectory withIntermediateDirectories:YES attributes:@{ NSFilePosixPermissions: @0700 } error:nil];
 	NSData* data = [NSJSONSerialization dataWithJSONObject:lock options:NSJSONWritingWithoutEscapingSlashes error:nil];
-	if(![data writeToFile:_lockFilePath options:NSDataWritingAtomic error:nil])
+
+	// The file holds the auth token and the directory may be readable by
+	// others (Claude Code creates it 0755): it is private from the start,
+	// then renamed into place, as for Gemini's discovery file.
+	NSString* temporary = [_lockDirectory stringByAppendingPathComponent:[NSString stringWithFormat:@".%@.tmp", NSUUID.UUID.UUIDString]];
+	int fd = open(temporary.fileSystemRepresentation, O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600);
+	if(fd == -1)
+		return (void)os_log_error(Log(), "Cannot create %{public}@: %{errno}d", temporary, errno);
+	BOOL written = write(fd, data.bytes, data.length) == (ssize_t)data.length;
+	close(fd);
+	if(!written || rename(temporary.fileSystemRepresentation, _lockFilePath.fileSystemRepresentation) != 0)
+	{
+		unlink(temporary.fileSystemRepresentation);
 		return (void)os_log_error(Log(), "Failed to write %{public}@", _lockFilePath);
-	chmod(_lockFilePath.fileSystemRepresentation, 0600);
+	}
 }
 
 - (void)removeLockFile
@@ -331,9 +344,9 @@ static os_log_t Log ()
 	if(![message isKindOfClass:[NSDictionary class]])
 		return;
 
-	NSString* method     = message[@"method"];
+	NSString* method     = [message[@"method"] isKindOfClass:[NSString class]] ? message[@"method"] : nil;
 	id requestId         = message[@"id"];
-	NSDictionary* params = message[@"params"];
+	NSDictionary* params = [message[@"params"] isKindOfClass:[NSDictionary class]] ? message[@"params"] : @{ };
 
 	if(!requestId) // notification
 	{
@@ -373,6 +386,11 @@ static os_log_t Log ()
 
 - (void)callTool:(NSString*)name arguments:(NSDictionary*)arguments requestId:(id)requestId on:(nw_connection_t)connection
 {
+	// The client's JSON is not trusted to have the expected types.
+	if(![arguments isKindOfClass:[NSDictionary class]])
+		arguments = @{ };
+	if(![name isKindOfClass:[NSString class]])
+		name = @"";
 	if([name isEqualToString:@"getDiagnostics"])
 	{
 		[self respondTo:requestId on:connection texts:@[ @"[]" ]];
@@ -384,7 +402,8 @@ static os_log_t Log ()
 	else if([name isEqualToString:@"close_tab"])
 	{
 		NSString* tabName = arguments[@"tab_name"];
-		[_reviews[tabName] dismiss];
+		if([tabName isKindOfClass:[NSString class]])
+			[_reviews[tabName] dismiss];
 		[self respondTo:requestId on:connection texts:@[ @"TAB_CLOSED" ]];
 	}
 	else if([name isEqualToString:@"closeAllDiffTabs"])
@@ -401,10 +420,16 @@ static os_log_t Log ()
 
 - (void)openDiff:(NSDictionary*)arguments requestId:(id)requestId on:(nw_connection_t)connection
 {
-	NSString* oldPath  = arguments[@"old_file_path"];
-	NSString* path     = arguments[@"new_file_path"] ?: oldPath;
-	NSString* proposed = arguments[@"new_file_contents"] ?: @"";
-	NSString* tabName  = arguments[@"tab_name"] ?: path.lastPathComponent ?: @"diff";
+	id (^string)(NSString*) = ^id(NSString* key){
+		id value = arguments[key];
+		return [value isKindOfClass:[NSString class]] && [value length] ? value : nil;
+	};
+	NSString* oldPath  = string(@"old_file_path");
+	NSString* path     = string(@"new_file_path") ?: oldPath;
+	NSString* proposed = [arguments[@"new_file_contents"] isKindOfClass:[NSString class]] ? arguments[@"new_file_contents"] : nil;
+	NSString* tabName  = string(@"tab_name") ?: path.lastPathComponent ?: @"diff";
+	if(!path || !proposed)
+		return [self respondTo:requestId on:connection result:@{ @"content": @[ @{ @"type": @"text", @"text": @"openDiff needs new_file_path (or old_file_path) and new_file_contents as strings" } ], @"isError": @YES }];
 
 	[_reviews[tabName] dismiss];
 	if(self.diffHandler)

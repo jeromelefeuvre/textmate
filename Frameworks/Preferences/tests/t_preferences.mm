@@ -3,6 +3,7 @@
 #import <test/jail.h>
 #import <objc/message.h>
 #import "../src/AgentCustomAgents.h"
+#import "../src/AgentShell.h"
 #import "../src/Keys.h"
 
 // Selects a pane the way a toolbar item or the Show Tab menu does.
@@ -90,4 +91,11 @@ void test_custom_agents_migrate_the_acp_command ()
 
 	[defaults setObject:savedCommand forKey:kUserDefaultsAgentCommandKey];
 	[defaults setObject:savedAgents forKey:kUserDefaultsCustomAgentsKey];
+}
+
+void test_agent_shell_path_from_output ()
+{
+	OAK_ASSERT([AgentShellPathFromOutput(@"Welcome!\n__TEXTMATE_PATH_START__/opt/bin:/usr/bin__TEXTMATE_PATH_END__") isEqualToString:@"/opt/bin:/usr/bin"]);
+	OAK_ASSERT(AgentShellPathFromOutput(@"no markers") == nil);
+	OAK_ASSERT(AgentShellPathFromOutput(@"__TEXTMATE_PATH_START____TEXTMATE_PATH_END__") == nil);
 }

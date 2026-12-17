@@ -131,6 +131,7 @@ static BOOL IsQuotaMessage (NSString* message)
 	scrollView.borderType = NSNoBorder;
 	self.transcript = scrollView.documentView;
 	self.transcript.editable           = NO;
+	self.transcript.delegate           = self;
 	self.transcript.textContainerInset = NSMakeSize(8, 8);
 
 	// Top of the box: project folder, selection toggle.
@@ -436,9 +437,25 @@ static BOOL IsQuotaMessage (NSString* message)
 	self.sendButton.contentTintColor = active ? NSColor.whiteColor : NSColor.tertiaryLabelColor;
 }
 
+// Links in replies come from the agent, which may have read anything: only
+// web and mail links open, never file:// or an app's own URL scheme.
+- (BOOL)textView:(NSTextView*)textView clickedOnLink:(id)link atIndex:(NSUInteger)charIndex
+{
+	if(textView != self.transcript)
+		return NO;
+	NSURL* url = [link isKindOfClass:[NSURL class]] ? link : ([link isKindOfClass:[NSString class]] ? [NSURL URLWithString:link] : nil);
+	NSString* scheme = url.scheme.lowercaseString;
+	if([@[ @"http", @"https", @"mailto" ] containsObject:scheme ?: @""])
+		[NSWorkspace.sharedWorkspace openURL:url];
+	else
+		NSBeep();
+	return YES;
+}
+
 - (void)textDidChange:(NSNotification*)aNotification
 {
-	[self messageDidChange];
+	if(aNotification.object == self.input)
+		[self messageDidChange];
 }
 
 - (void)messageDidChange

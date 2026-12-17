@@ -1,3 +1,4 @@
+#import <Preferences/AgentShell.h>
 #import "AcpConnection.h"
 #import <os/log.h>
 
@@ -58,8 +59,11 @@ static NSUInteger const kStderrTailLength = 4096;
 	NSPipe* errPipe = [NSPipe pipe];
 
 	NSTask* task = [NSTask new];
-	task.executableURL       = [NSURL fileURLWithPath:@"/bin/zsh"];
-	task.arguments           = @[ @"-lc", [@"exec " stringByAppendingString:_command] ];
+	// The user's login shell, with the PATH of an interactive one: not -i
+	// itself, whose rc files may print into the protocol's stdout.
+	task.executableURL       = [NSURL fileURLWithPath:AgentShellPath()];
+	task.arguments           = @[ @"-l", @"-c", [@"exec " stringByAppendingString:_command] ];
+	task.environment         = AgentShellEnvironment();
 	task.currentDirectoryURL = [NSURL fileURLWithPath:_directory ?: NSHomeDirectory() isDirectory:YES];
 	task.standardInput       = inPipe;
 	task.standardOutput      = outPipe;
