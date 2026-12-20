@@ -15,6 +15,7 @@ static void* kKVOContext = &kKVOContext;
 @property (nonatomic) GeminiIDEServer* geminiServer;
 @property (nonatomic) AgentPaneController* pane;
 @property (nonatomic) BOOL restoredPane; // the remembered pane state was applied
+@property (nonatomic) NSButton* titlebarButton; // "Agents", right end of the title bar
 @end
 
 @implementation AgentBridgeWindow
@@ -134,7 +135,11 @@ static void* kKVOContext = &kKVOContext;
 
 - (void)toggleAgentPane:(id)sender
 {
-	AgentBridgeWindow* window = [_windows objectForKey:[self frontmostWindowController]];
+	// The title bar button acts on its own window, which need not be in front.
+	DocumentWindowController* controller = [self frontmostWindowController];
+	if([sender isKindOfClass:[NSView class]] && [[sender window].delegate isKindOfClass:[DocumentWindowController class]])
+		controller = (DocumentWindowController*)[sender window].delegate;
+	AgentBridgeWindow* window = [_windows objectForKey:controller];
 	if(!window)
 		return;
 	BOOL visible = window.pane && window.context.windowController.sidePaneView == window.pane.view;
@@ -161,6 +166,7 @@ static void* kKVOContext = &kKVOContext;
 		return;
 
 	window.restoredPane = YES; // a choice made before restoring wins
+	window.titlebarButton.state = flag ? NSControlStateValueOn : NSControlStateValueOff;
 	if(!flag)
 	{
 		if(window.pane && controller.sidePaneView == window.pane.view)
@@ -325,6 +331,7 @@ static NSUInteger const kRememberedProjects = 100;
 	[window.context addObserver:self];
 	[_windows setObject:window forKey:controller];
 	[self updateTransportsForWindow:window];
+	[self addTitlebarButtonForWindow:window];
 
 	// After the window has been laid out, so the pane gets its width.
 	__weak AgentBridgeWindow* weakWindow = window;
@@ -332,6 +339,39 @@ static NSUInteger const kRememberedProjects = 100;
 		if(AgentBridgeWindow* strongWindow = weakWindow)
 			[self restorePaneForWindow:strongWindow];
 	});
+}
+
+// An "Agents" button at the right end of the title bar, pressed while the
+// pane is shown.
+- (void)addTitlebarButtonForWindow:(AgentBridgeWindow*)window
+{
+	NSWindow* nsWindow = window.context.windowController.window;
+	if(!nsWindow)
+		return;
+
+	NSImage* image = [NSImage imageWithSystemSymbolName:@"sparkles" accessibilityDescription:nil];
+	NSButton* button = [NSButton buttonWithTitle:@"Agents" image:image target:self action:@selector(toggleAgentPane:)];
+	button.buttonType    = NSButtonTypePushOnPushOff;
+	button.bezelStyle    = NSBezelStyleToolbar;
+	button.controlSize   = NSControlSizeSmall;
+	button.font          = [NSFont systemFontOfSize:[NSFont systemFontSizeForControlSize:NSControlSizeSmall]];
+	button.imagePosition = NSImageLeading;
+	button.toolTip       = @"Show or hide the Agents pane (⌃⌘A)";
+	button.translatesAutoresizingMaskIntoConstraints = NO;
+
+	NSView* container = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(button.frame) + 12, 28)];
+	[container addSubview:button];
+	[NSLayoutConstraint activateConstraints:@[
+		[button.leadingAnchor constraintEqualToAnchor:container.leadingAnchor],
+		[button.trailingAnchor constraintEqualToAnchor:container.trailingAnchor constant:-8],
+		[button.centerYAnchor constraintEqualToAnchor:container.centerYAnchor],
+	]];
+
+	NSTitlebarAccessoryViewController* accessory = [[NSTitlebarAccessoryViewController alloc] init];
+	accessory.view            = container;
+	accessory.layoutAttribute = NSLayoutAttributeTrailing;
+	[nsWindow addTitlebarAccessoryViewController:accessory];
+	window.titlebarButton = button;
 }
 
 // The diff opens right away; the pane marks the agent's tab if it is in
